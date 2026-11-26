@@ -11,6 +11,8 @@ import { Gift, Check, Heart } from 'lucide-react';
 import { VOUCHER_AMOUNTS, formatVoucherAmount } from '@/lib/voucher-utils';
 import { VoucherPreview } from './VoucherPreview';
 import { ValentineVoucherPreview } from './ValentineVoucherPreview';
+import * as fpixel from '@/lib/fpixel';
+import { trackEvent } from '@/lib/analytics';
 
 export function VoucherPurchaseFlow({ locale }: { locale: string }) {
     const t = useTranslations('vouchers');
@@ -48,6 +50,19 @@ export function VoucherPurchaseFlow({ locale }: { locale: string }) {
         }
 
         setIsProcessing(true);
+
+        fpixel.event('InitiateCheckout', {
+            currency,
+            value: selectedAmount / 100,
+            content_name: 'Alpaca Gift Voucher',
+            content_category: 'Voucher',
+            content_type: 'product',
+        });
+        trackEvent('begin_checkout', {
+            currency,
+            value: selectedAmount / 100,
+            item_category: 'Voucher',
+        });
 
         try {
             const response = await fetch(`/${locale}/api/vouchers/purchase`, {

@@ -144,6 +144,18 @@ export function trackBookingConfirmed(params: {
         check_out_date: params.checkOut,
         booking_value: params.totalPrice, // full stay value
     });
+
+    if (typeof window !== 'undefined' && !isInternal()) {
+        const fbq = (window as unknown as { fbq?: (...args: unknown[]) => void }).fbq;
+        fbq?.('track', 'Purchase', {
+            currency: params.currency || 'PLN',
+            value: params.depositAmount,
+            content_name: params.roomName,
+            content_category: 'Accommodation',
+            content_ids: [params.roomId],
+            content_type: 'product',
+        });
+    }
 }
 
 /** Voucher applied in booking flow */

@@ -3,7 +3,7 @@
  * Sends adoption certificates via email
  */
 
-import nodemailer from 'nodemailer';
+import nodemailer, { type SendMailOptions, type Transporter } from 'nodemailer';
 import fs from 'fs';
 
 export interface CertificateEmailData {
@@ -22,6 +22,22 @@ export interface VoucherEmailData {
     buyerName: string;
     buyerEmail: string;
     pdfPath: string;
+    recipientEmail?: string;
+    customerEmailSent?: boolean;
+}
+
+export interface CustomerVoucherEmailData {
+    toEmail: string;
+    ccEmail?: string;
+    voucherCode: string;
+    amount: number;
+    currency: string;
+    buyerName: string;
+    recipientName?: string;
+    personalMessage?: string;
+    expiryDate: string;
+    pdfPath: string;
+    locale?: string;
 }
 
 export interface AdoptionAdminEmailData {
@@ -58,7 +74,7 @@ export interface BookingNotificationData {
 }
 
 export class EmailService {
-    private transporter: nodemailer.Transporter;
+    private transporter: Transporter;
 
     constructor() {
         // Configure SMTP transporter
@@ -73,6 +89,15 @@ export class EmailService {
         });
     }
 
+    private escapeHtml(text: string): string {
+        return text
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
     /**
      * Send adoption certificate email
      */
@@ -81,7 +106,8 @@ export class EmailService {
             const { subject, html } = this.getEmailContent(data);
 
             const mailOptions = {
-                from: process.env.EMAIL_FROM || 'Alpaca Farm <noreply@alpacafarm.com>',
+                from: process.env.EMAIL_FROM || 'Zagroda Alpakoterapii <jeff@futuresolutionsjf.com>',
+                replyTo: process.env.CONTACT_EMAIL || 'info@zagrodaalpakoterapii.com',
                 to: data.email,
                 subject: subject,
                 html: html,
@@ -104,30 +130,164 @@ export class EmailService {
     }
 
     /**
+     * Send gift voucher PDF directly to the buyer/recipient
+     */
+    async sendVoucherToCustomer(data: CustomerVoucherEmailData): Promise<boolean> {
+        try {
+            const lang = data.locale && ['pl', 'cs', 'de', 'en'].includes(data.locale) ? data.locale : 'en';
+            const amountDisplay = `${(data.amount / 100).toFixed(data.amount % 100 === 0 ? 0 : 2)} ${data.currency}`;
+            const safeBuyer = this.escapeHtml(data.buyerName || 'Zagroda Guest');
+            const safeRecipient = data.recipientName ? this.escapeHtml(data.recipientName) : '';
+            const safeMessage = data.personalMessage ? this.escapeHtml(data.personalMessage) : '';
+
+            const i18n: Record<string, {
+                subject: string;
+                heading: string;
+                greeting: string;
+                intro: string;
+                valueLabel: string;
+                codeLabel: string;
+                validLabel: string;
+                fromLabel: string;
+                redeem: string;
+                regards: string;
+            }> = {
+                pl: {
+                    subject: `🎁 Twój Voucher Podarunkowy (${amountDisplay}) — Zagroda Alpakoterapii [${data.voucherCode}]`,
+                    heading: 'Twój Voucher Podarunkowy jest gotowy! 🦙🎄',
+                    greeting: safeRecipient ? `Dzień dobry ${safeRecipient},` : 'Dzień dobry,',
+                    intro: 'w załączniku przesyłamy imienny voucher podarunkowy w formacie PDF, gotowy do wydruku lub wręczenia w prezencie.',
+                    valueLabel: 'Wartość vouchera',
+                    codeLabel: 'Kod vouchera',
+                    validLabel: 'Ważny do',
+                    fromLabel: 'Od',
+                    redeem: 'Voucher można zrealizować przez 12 miesięcy na spacery z alpakami, wizyty w zimowej stodole oraz pobyty w Zagrodzie Alpakoterapii (Orłowice 24, 59-630 Mirsk). Aby umówić termin, napisz do nas na WhatsApp: <strong>+48 695 545 330</strong> lub odpowiedz na ten e-mail.',
+                    regards: 'Serdecznie pozdrawiamy z Gór Izerskich,',
+                },
+                cs: {
+                    subject: `🎁 Váš dárkový poukaz (${amountDisplay}) — Zagroda Alpakoterapii [${data.voucherCode}]`,
+                    heading: 'Váš dárkový poukaz je připraven! 🦙🎄',
+                    greeting: safeRecipient ? `Dobrý den, ${safeRecipient},` : 'Dobrý den,',
+                    intro: 'v příloze posíláme dárkový poukaz ve formátu PDF připravený k tisku nebo darování.',
+                    valueLabel: 'Hodnota poukazu',
+                    codeLabel: 'Kód poukazu',
+                    validLabel: 'Platnost do',
+                    fromLabel: 'Od',
+                    redeem: 'Poukaz platí 12 měsíců na procházky s alpakami, návštěvu zimní stodoly i pobyty v Zagrodě Alpakoterapii (Orłowice 24, 59-630 Mirsk). Termín domluvíte přes WhatsApp: <strong>+48 695 545 330</strong> nebo odpovědí na tento e-mail.',
+                    regards: 'Srdečně zdravíme z Jizerských hor,',
+                },
+                de: {
+                    subject: `🎁 Ihr Geschenkgutschein (${amountDisplay}) — Zagroda Alpakoterapii [${data.voucherCode}]`,
+                    heading: 'Ihr Geschenkgutschein ist fertig! 🦙🎄',
+                    greeting: safeRecipient ? `Guten Tag ${safeRecipient},` : 'Guten Tag,',
+                    intro: 'im Anhang finden Sie Ihren persönlichen Geschenkgutschein als druckfertige PDF-Datei.',
+                    valueLabel: 'Gutscheinwert',
+                    codeLabel: 'Gutscheincode',
+                    validLabel: 'Gültig bis',
+                    fromLabel: 'Von',
+                    redeem: 'Der Gutschein ist 12 Monate gültig für Alpaka-Spaziergänge, Besuche in unserer Winterscheune und Aufenthalte in der Zagroda Alpakoterapii (Orłowice 24, 59-630 Mirsk). Zur Terminvereinbarung schreiben Sie uns per WhatsApp an <strong>+48 695 545 330</strong> oder antworten Sie auf diese E-Mail.',
+                    regards: 'Herzliche Grüße aus dem Isergebirge,',
+                },
+                en: {
+                    subject: `🎁 Your Gift Voucher (${amountDisplay}) — Zagroda Alpakoterapii [${data.voucherCode}]`,
+                    heading: 'Your Gift Voucher is Ready! 🦙🎄',
+                    greeting: safeRecipient ? `Hello ${safeRecipient},` : 'Hello,',
+                    intro: 'please find your printable Gift Voucher attached as a PDF file.',
+                    valueLabel: 'Voucher Value',
+                    codeLabel: 'Voucher Code',
+                    validLabel: 'Valid Until',
+                    fromLabel: 'From',
+                    redeem: 'Redeemable for 12 months towards alpaca walks, cosy winter barn visits, and stays at Zagroda Alpakoterapii (Orłowice 24, 59-630 Mirsk, Poland). To book your date, message us on WhatsApp at <strong>+48 695 545 330</strong> or reply to this email.',
+                    regards: 'Warm regards from the Izera Mountains,',
+                },
+            };
+
+            const c = i18n[lang];
+            const html = `
+                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1c1917;">
+                    <div style="background: linear-gradient(135deg, #92400e 0%, #d97706 100%); padding: 28px 24px; border-radius: 12px 12px 0 0; text-align: center;">
+                        <h1 style="margin: 0; color: #ffffff; font-size: 24px;">${c.heading}</h1>
+                    </div>
+                    <div style="background-color: #ffffff; padding: 28px 24px; border: 1px solid #e7e5e4; border-top: none; border-radius: 0 0 12px 12px;">
+                        <p style="font-size: 16px; margin-top: 0;">${c.greeting}</p>
+                        <p style="font-size: 15px; line-height: 1.6; color: #44403c;">${c.intro}</p>
+                        <div style="background-color: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: 18px; margin: 20px 0;">
+                            <p style="margin: 6px 0;"><strong>${c.valueLabel}:</strong> ${amountDisplay}</p>
+                            <p style="margin: 6px 0;"><strong>${c.codeLabel}:</strong> <code style="background: #fef3c7; padding: 4px 8px; border-radius: 4px; font-weight: bold; color: #92400e;">${data.voucherCode}</code></p>
+                            <p style="margin: 6px 0;"><strong>${c.validLabel}:</strong> ${data.expiryDate}</p>
+                            <p style="margin: 6px 0;"><strong>${c.fromLabel}:</strong> ${safeBuyer}</p>
+                            ${safeMessage ? `<p style="margin: 12px 0 0 0; font-style: italic; color: #57534e;">"${safeMessage}"</p>` : ''}
+                        </div>
+                        <p style="font-size: 14px; line-height: 1.6; color: #57534e;">${c.redeem}</p>
+                        <p style="font-size: 14px; margin-top: 24px; color: #44403c;">
+                            ${c.regards}<br/>
+                            <strong>Dorota &amp; Jan Fura — Zagroda Alpakoterapii</strong><br/>
+                            Orłowice 24, 59-630 Mirsk • <a href="https://zagrodaalpakoterapii.com" style="color: #b45309;">zagrodaalpakoterapii.com</a>
+                        </p>
+                    </div>
+                </div>
+            `;
+
+            const mailOptions: SendMailOptions = {
+                from: process.env.EMAIL_FROM || 'Zagroda Alpakoterapii <jeff@futuresolutionsjf.com>',
+                replyTo: process.env.CONTACT_EMAIL || 'info@zagrodaalpakoterapii.com',
+                to: data.toEmail,
+                subject: c.subject,
+                html,
+                attachments: [
+                    {
+                        filename: `Voucher-${data.voucherCode}.pdf`,
+                        path: data.pdfPath,
+                        contentType: 'application/pdf'
+                    }
+                ]
+            };
+
+            if (data.ccEmail && data.ccEmail.toLowerCase() !== data.toEmail.toLowerCase()) {
+                mailOptions.cc = data.ccEmail;
+            }
+
+            const info = await this.transporter.sendMail(mailOptions);
+            console.log('Customer voucher email sent:', info.messageId);
+            return true;
+        } catch (error) {
+            console.error('Error sending customer voucher email:', error);
+            return false;
+        }
+    }
+
+    /**
      * Send voucher to admin
      */
     async sendVoucherToAdmin(data: VoucherEmailData): Promise<boolean> {
         try {
             const subject = `🎫 New Voucher Order: ${data.voucherCode}`;
             const amountDisplay = `${data.amount / 100} ${data.currency}`;
+            const deliveryTarget = data.recipientEmail || data.buyerEmail;
+            const statusLine = data.customerEmailSent === true
+                ? `<span style="color: #059669; font-weight: bold;">✅ Automatically emailed PDF to ${deliveryTarget}.</span>`
+                : data.customerEmailSent === false
+                    ? `<span style="color: #dc2626; font-weight: bold;">⚠️ Automatic customer email did not send — please forward this PDF to ${deliveryTarget}.</span>`
+                    : `<strong>Action Required:</strong> Review and forward this PDF to the buyer/recipient.`;
 
             const html = `
                 <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
                     <h1 style="color: #D97706;">New Voucher Purchased! 🎫</h1>
                     <div style="background-color: #f9fafb; padding: 20px; border-radius: 8px; border: 1px solid #e5e7eb;">
                         <p><strong>Buyer:</strong> ${data.buyerName} (<a href="mailto:${data.buyerEmail}">${data.buyerEmail}</a>)</p>
+                        ${data.recipientEmail ? `<p><strong>Recipient Email:</strong> <a href="mailto:${data.recipientEmail}">${data.recipientEmail}</a></p>` : ''}
                         <p><strong>Amount:</strong> ${amountDisplay}</p>
                         <p><strong>Code:</strong> <code style="background: #fee2e2; padding: 4px 8px; border-radius: 4px; font-weight: bold;">${data.voucherCode}</code></p>
                     </div>
                     <p style="margin-top: 20px; line-height: 1.6;">
                         Please find the generated voucher PDF attached.<br>
-                        <strong>Action Required:</strong> Review and forward this PDF to the buyer/recipient.
+                        ${statusLine}
                     </p>
                 </div>
             `;
 
             const mailOptions = {
-                from: process.env.EMAIL_FROM || 'Alpaca Farm <noreply@alpacafarm.com>',
+                from: process.env.EMAIL_FROM || 'Zagroda Alpakoterapii <jeff@futuresolutionsjf.com>',
                 to: data.adminEmail,
                 subject: subject,
                 html: html,
@@ -178,7 +338,7 @@ export class EmailService {
             `;
 
             const mailOptions: any = {
-                from: process.env.EMAIL_FROM || 'Alpaca Farm <noreply@alpacafarm.com>',
+                from: process.env.EMAIL_FROM || 'Zagroda Alpakoterapii <jeff@futuresolutionsjf.com>',
                 to: data.adminEmail,
                 subject,
                 html,
@@ -313,7 +473,7 @@ export class EmailService {
             `;
 
             const mailOptions = {
-                from: process.env.EMAIL_FROM || 'Alpaca Farm <noreply@alpacafarm.com>',
+                from: process.env.EMAIL_FROM || 'Zagroda Alpakoterapii <jeff@futuresolutionsjf.com>',
                 to: process.env.ADMIN_EMAIL || 'admin@zagrodaalpakoterapii.com',
                 subject: `[SYSTEM ALERT] ${subject}`,
                 html: html
@@ -397,7 +557,7 @@ export class EmailService {
                     <!-- CTA Button -->
                     <tr>
                         <td style="padding: 0 40px 40px 40px; text-align: center;">
-                            <a href="${process.env.NEXT_PUBLIC_BASE_URL || 'https://alpacafarm.com'}/adoptions" 
+                            <a href="${process.env.NEXT_PUBLIC_BASE_URL || 'https://zagrodaalpakoterapii.com'}/en/adopt" 
                                style="display: inline-block; background: linear-gradient(135deg, #8B4513 0%, #D2691E 100%); color: #ffffff; text-decoration: none; padding: 15px 40px; border-radius: 8px; font-size: 16px; font-weight: bold; margin-top: 10px;">
                                 Visit Our Farm
                             </a>
@@ -409,10 +569,10 @@ export class EmailService {
                         <td style="background-color: #f9f9f9; padding: 30px 40px; text-align: center; border-radius: 0 0 12px 12px; border-top: 1px solid #e0e0e0;">
                             <p style="margin: 0 0 10px 0; color: #888; font-size: 14px;">
                                 With warmest regards,<br>
-                                <strong style="color: #5C4033;">The Alpaca Farm Team</strong>
+                                <strong style="color: #5C4033;">Dorota &amp; Jan Fura — Zagroda Alpakoterapii</strong>
                             </p>
                             <p style="margin: 10px 0 0 0; color: #aaa; font-size: 12px;">
-                                If you have any questions, please contact us at info@alpacafarm.com
+                                If you have any questions, please contact us at info@zagrodaalpakoterapii.com
                             </p>
                         </td>
                     </tr>
@@ -477,7 +637,7 @@ export class EmailService {
                     <!-- CTA Button -->
                     <tr>
                         <td style="padding: 0 40px 40px 40px; text-align: center;">
-                            <a href="${process.env.NEXT_PUBLIC_BASE_URL || 'https://alpacafarm.com'}/pl/adoptions" 
+                            <a href="${process.env.NEXT_PUBLIC_BASE_URL || 'https://zagrodaalpakoterapii.com'}/pl/adopt" 
                                style="display: inline-block; background: linear-gradient(135deg, #8B4513 0%, #D2691E 100%); color: #ffffff; text-decoration: none; padding: 15px 40px; border-radius: 8px; font-size: 16px; font-weight: bold; margin-top: 10px;">
                                 Odwiedź Naszą Farmę
                             </a>
@@ -489,10 +649,10 @@ export class EmailService {
                         <td style="background-color: #f9f9f9; padding: 30px 40px; text-align: center; border-radius: 0 0 12px 12px; border-top: 1px solid #e0e0e0;">
                             <p style="margin: 0 0 10px 0; color: #888; font-size: 14px;">
                                 Z serdecznymi pozdrowieniami,<br>
-                                <strong style="color: #5C4033;">Zespół Farmy Alpak</strong>
+                                <strong style="color: #5C4033;">Dorota i Jan Fura — Zagroda Alpakoterapii</strong>
                             </p>
                             <p style="margin: 10px 0 0 0; color: #aaa; font-size: 12px;">
-                                W razie pytań skontaktuj się z nami pod adresem info@alpacafarm.com
+                                W razie pytań skontaktuj się z nami pod adresem info@zagrodaalpakoterapii.com
                             </p>
                         </td>
                     </tr>

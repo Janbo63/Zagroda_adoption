@@ -55,7 +55,8 @@ export async function POST(request: Request) {
             metadata: {
                 tier,
                 alpaca,
-                campaign: campaign || "winter-vol-liefde"
+                campaign: campaign || "winter-vol-liefde",
+                locale: locale || 'pl'
             },
         });
 

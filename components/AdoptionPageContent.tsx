@@ -8,6 +8,8 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Button } from '@/components/ui/button'
 import { Check, Heart, Sparkles, ChevronDown, Info } from 'lucide-react'
 import { useRouter, useParams } from 'next/navigation'
+import * as fpixel from '@/lib/fpixel'
+import { trackEvent } from '@/lib/analytics'
 
 const BENEFIT_IMAGES = {
     certificate: '/images/adoption/certificate.png',
@@ -64,6 +66,23 @@ export function AdoptionPageContent() {
         }
 
         setIsProcessing(true)
+
+        const tierValue = { bronze: 149, silver: 349, gold: 999 }[selectedTier]
+        fpixel.event('InitiateCheckout', {
+            currency: 'PLN',
+            value: tierValue,
+            content_name: `Adoption - ${selectedAlpaca} (${selectedTier})`,
+            content_category: 'Adoption',
+            content_ids: [selectedAlpaca],
+            content_type: 'product',
+        })
+        trackEvent('begin_checkout', {
+            currency: 'PLN',
+            value: tierValue,
+            item_category: 'Adoption',
+            alpaca: selectedAlpaca,
+            tier: selectedTier,
+        })
         try {
             const response = await fetch(`/${locale}/api/checkout`, {
                 method: 'POST',

@@ -36,6 +36,7 @@ export async function POST(request: Request) {
         const session = await stripe.checkout.sessions.create({
             payment_method_types: ['card'],
             billing_address_collection: 'required', // Collect billing details including name
+            ...(buyerEmail ? { customer_email: buyerEmail } : {}),
             line_items: [
                 {
                     price_data: {
@@ -57,11 +58,13 @@ export async function POST(request: Request) {
             cancel_url: `${origin}/${locale}/vouchers`,
             metadata: {
                 voucherCode,
+                buyerEmail: buyerEmail || '',
                 recipientEmail: recipientEmail || '',
                 recipientName: recipientName || '',
                 personalMessage: personalMessage || '',
                 amount: amount.toString(),
-                currency
+                currency,
+                locale: locale || 'pl'
             },
         });
 

@@ -80,6 +80,7 @@ export async function POST(req: Request) {
                     }
 
                     // Generate certificate, upload to Zoho, email to customer + admin
+                    const adoptionLocale: 'en' | 'pl' = session.metadata?.locale === 'pl' ? 'pl' : 'en';
                     let certFilePath = '';
                     if (zohoRecordId) {
                         try {
@@ -89,7 +90,7 @@ export async function POST(req: Request) {
                                 alpacaName: session.metadata.alpaca,
                                 adoptionDate: new Date().toISOString().split('T')[0],
                                 tier: (session.metadata.tier?.toLowerCase() as any) || 'bronze',
-                                locale: 'en',
+                                locale: adoptionLocale,
                             });
                             certFilePath = filePath;
                             const fs = await import('fs');
@@ -109,7 +110,7 @@ export async function POST(req: Request) {
                                 adopterName: customerName || 'Valued Adopter',
                                 alpacaName: session.metadata.alpaca,
                                 pdfPath: certFilePath,
-                                locale: 'en',
+                                locale: adoptionLocale,
                             });
                         } catch (emailErr) {
                             console.error('Certificate Email Error:', emailErr);
@@ -137,15 +138,19 @@ export async function POST(req: Request) {
 
             // ── Vouchers ─────────────────────────────────────────────────────
             if (session.metadata?.voucherCode) {
+                const buyerEmail = (session.customer_details?.email || session.metadata?.buyerEmail || '').trim();
+                const recipientEmail = (session.metadata?.recipientEmail || '').trim();
+                const voucherLocale = session.metadata?.locale || 'pl';
+                const customerName = session.customer_details?.name || '';
+
                 try {
-                    const customerName = session.customer_details?.name || '';
                     const nameParts = customerName.split(' ');
                     await zoho.syncVoucher({
                         code: session.metadata.voucherCode,
                         amount: session.amount_total || 0,
                         currency: session.currency?.toUpperCase() || 'PLN',
                         status: 'Active',
-                        buyerEmail: session.customer_details?.email || 'pending@stripe.com',
+                        buyerEmail: buyerEmail || 'pending@stripe.com',
                         buyerFirstName: nameParts[0] || '',
                         buyerLastName: nameParts.slice(1).join(' ') || '',
                         recipientName: session.metadata.recipientName,
@@ -162,18 +167,47 @@ export async function POST(req: Request) {
                         code: session.metadata.voucherCode,
                         amount: session.amount_total || 0,
                         currency: (session.currency?.toUpperCase() || 'PLN') as 'EUR' | 'PLN',
-                        buyerName: session.customer_details?.name || 'Unknown Buyer',
+                        buyerName: customerName || 'Unknown Buyer',
                         recipientName: session.metadata.recipientName,
                         personalMessage: session.metadata.personalMessage,
                         expiryDate,
                     });
+
+                    let customerEmailSent = false;
+                    const targetEmail = recipientEmail || buyerEmail;
+                    const ccEmail = recipientEmail && buyerEmail && recipientEmail.toLowerCase() !== buyerEmail.toLowerCase()
+                        ? buyerEmail
+                        : undefined;
+
+                    if (targetEmail) {
+                        try {
+                            customerEmailSent = await emailService.sendVoucherToCustomer({
+                                toEmail: targetEmail,
+                                ccEmail,
+                                voucherCode: session.metadata.voucherCode,
+                                amount: session.amount_total || 0,
+                                currency: (session.currency?.toUpperCase() || 'PLN') as 'EUR' | 'PLN',
+                                buyerName: customerName || 'Zagroda Guest',
+                                recipientName: session.metadata.recipientName || undefined,
+                                personalMessage: session.metadata.personalMessage || undefined,
+                                expiryDate,
+                                pdfPath: filePath,
+                                locale: voucherLocale,
+                            });
+                        } catch (custErr) {
+                            console.error('Customer Voucher Email Error:', custErr);
+                        }
+                    }
+
                     await emailService.sendVoucherToAdmin({
                         adminEmail: process.env.CONTACT_EMAIL || 'info@zagrodaalpakoterapii.com',
                         voucherCode: session.metadata.voucherCode,
                         amount: session.amount_total || 0,
                         currency: session.currency?.toUpperCase() || 'PLN',
-                        buyerName: session.customer_details?.name || 'Unknown Buyer',
-                        buyerEmail: session.customer_details?.email || 'pending@stripe.com',
+                        buyerName: customerName || 'Unknown Buyer',
+                        buyerEmail: buyerEmail || 'pending@stripe.com',
+                        recipientEmail: recipientEmail || undefined,
+                        customerEmailSent,
                         pdfPath: filePath,
                     });
                 } catch (genError) {
