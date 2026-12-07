@@ -225,6 +225,15 @@ export async function POST(req: Request) {
             const intent = event.data.object as Stripe.PaymentIntent;
             if (intent.metadata?.type !== 'booking_deposit') break;
 
+            if (!intent.amount || intent.amount <= 0 || intent.amount_received < intent.amount) {
+                console.error('[Booking] CRITICAL: Rejecting underpaid or zero-amount PaymentIntent', {
+                    id: intent.id,
+                    amount: intent.amount,
+                    amount_received: intent.amount_received,
+                });
+                return NextResponse.json({ received: true, ignored: 'underpaid_intent' });
+            }
+
             const meta = intent.metadata;
             const { bookingRef } = meta;
 

@@ -21,7 +21,7 @@ export async function POST(req: Request) {
         await cancelBeds25Booking(beds25BookingRef);
 
         // 2. Update Deal in Zoho CRM
-        await updateBookingStatus(zohoDealId, 'CANCELLED');
+        await updateBookingStatus(zohoDealId, 'Cancelled');
 
         return NextResponse.json({ success: true, message: 'Booking cancelled successfully' });
 

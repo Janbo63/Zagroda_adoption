@@ -6,6 +6,18 @@ import fs from 'fs';
 
 export async function POST(request: Request) {
     try {
+        const authHeader = request.headers.get('authorization') || request.headers.get('Authorization') || '';
+        const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+        const allowedSecrets = [
+            process.env.INTERNAL_API_SECRET,
+            process.env.CRON_SECRET,
+            process.env.BEDS25_API_KEY,
+        ].filter((s): s is string => Boolean(s && s.trim()));
+
+        if (!token || allowedSecrets.length === 0 || !allowedSecrets.includes(token)) {
+            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        }
+
         const body = await request.json();
         const {
             adoptionId,

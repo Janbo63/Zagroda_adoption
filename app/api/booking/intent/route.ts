@@ -2,26 +2,23 @@
  * POST /api/booking/intent
  *
  * Revised flow — Zoho + Beds25 records are created ONLY after payment:
- *   1. Generate a local booking reference (ZAP-XXXXXX)
- *   2. Create or find Stripe Customer
- *   3. Create PaymentIntent with all booking data in metadata
- *   4. Return clientSecret + bookingRef to client
- *
- * Webhook (payment_intent.succeeded) then:
- *   → Creates Zoho Booking record (status: Deposit Paid)
- *   → Creates Beds25 booking (blocks OTA calendar)
- *   → Redeems voucher if applicable
- *
- * This ensures NO Zoho orphans and NO premature confirmation emails
- * if the guest abandons the payment step.
+ *   1. Validate occupancy, dates, authoritative Beds25 availability & price, and optional voucher
+ *   2. Generate a local booking reference (ZAP-XXXXXX)
+ *   3. Create or find Stripe Customer
+ *   4. Create PaymentIntent with server-computed amounts in metadata
+ *   5. Return clientSecret, bookingRef, and authoritative pricing to client
  */
 
 import { NextResponse } from 'next/server';
 import Stripe from 'stripe';
 import crypto from 'crypto';
 import { SUPPORTED_CURRENCIES, STRIPE_CURRENCY, toStripeAmount, type Currency } from '@/lib/currency';
+import { getAvailability } from '@/lib/beds25';
+import { validateVoucherCode } from '@/lib/voucher-server';
+import { computeBookingPricing } from '@/lib/booking-pricing';
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: '2026-01-28.clover' as any });
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Generate a human-friendly booking reference: ZAP-XXXXXX */
 function generateBookingRef(): string {
@@ -34,13 +31,8 @@ export async function POST(req: Request) {
         const body = await req.json();
         const {
             roomId,
-            roomName,
             checkIn,
             checkOut,
-            nights,
-            depositAmount,
-            balanceAmount,
-            totalAmount,
             adults,
             children,
             guestName,
@@ -49,18 +41,22 @@ export async function POST(req: Request) {
             specialRequests,
             nipNumber,
             voucherCode,
-            voucherAmount,
             locale = 'pl',
             currency: rawCurrency = 'PLN',
-            originalPLNTotal,
         } = body;
 
-        // Basic validation
-        if (!roomId || !checkIn || !checkOut || !depositAmount || !guestEmail || !guestName) {
+        // Basic validation (ignore client-supplied financial fields)
+        if (!roomId || !checkIn || !checkOut || !guestEmail || !guestName) {
             return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
         }
-        if (depositAmount < 1) {
-            return NextResponse.json({ error: 'Deposit amount must be positive' }, { status: 400 });
+        if (
+            typeof checkIn !== 'string' ||
+            typeof checkOut !== 'string' ||
+            !ISO_DATE_RE.test(checkIn) ||
+            !ISO_DATE_RE.test(checkOut) ||
+            new Date(checkOut) <= new Date(checkIn)
+        ) {
+            return NextResponse.json({ error: 'Invalid check-in or check-out dates' }, { status: 400 });
         }
 
         // Enforce strict room occupancy: at least 1 adult, maximum 3 guests total per room
@@ -77,6 +73,47 @@ export async function POST(req: Request) {
         const currency: Currency = (SUPPORTED_CURRENCIES as readonly string[]).includes(rawCurrency)
             ? (rawCurrency as Currency)
             : 'PLN';
+
+        // ── Authoritative availability & PLN pricing lookup ───────────────────────
+        const availability = await getAvailability(checkIn, checkOut);
+        const matchedRoom = availability?.availableRooms?.find((r) => String(r.id) === String(roomId));
+        if (!matchedRoom || !matchedRoom.pricing || !Number.isFinite(matchedRoom.pricing.totalPrice) || matchedRoom.pricing.totalPrice <= 0) {
+            return NextResponse.json(
+                { error: 'Selected room is no longer available for these dates' },
+                { status: 409 }
+            );
+        }
+
+        // ── Optional server-side voucher validation ───────────────────────────────
+        let validatedVoucher: { discountType: 'PERCENT' | 'FIXED'; discountValue: number } | null = null;
+        let canonicalVoucherCode = '';
+        if (typeof voucherCode === 'string' && voucherCode.trim().length > 0) {
+            const voucherRes = await validateVoucherCode(voucherCode);
+            if (!voucherRes.valid) {
+                return NextResponse.json(
+                    { error: voucherRes.error || 'Invalid voucher code' },
+                    { status: 400 }
+                );
+            }
+            validatedVoucher = {
+                discountType: voucherRes.discountType || 'FIXED',
+                discountValue: Number(voucherRes.discountValue) || 0,
+            };
+            canonicalVoucherCode = voucherRes.code || voucherCode.trim();
+        }
+
+        const pricing = computeBookingPricing({
+            plnTotal: matchedRoom.pricing.totalPrice,
+            currency,
+            voucher: validatedVoucher,
+        });
+
+        if (pricing.depositAmount < 1) {
+            return NextResponse.json({ error: 'Deposit amount must be positive' }, { status: 400 });
+        }
+
+        const authoritativeNights = matchedRoom.pricing.nights || availability.nights;
+        const authoritativeRoomName = matchedRoom.name;
 
         // ── Step 1: Generate booking reference locally ────────────────────────────
         const bookingRef = generateBookingRef();
@@ -97,43 +134,42 @@ export async function POST(req: Request) {
         }
 
         // ── Step 3: Create PaymentIntent ──────────────────────────────────────────
-        // All booking data is stored in metadata so the webhook can create
-        // the Zoho + Beds25 records after payment succeeds.
         const paymentIntent = await stripe.paymentIntents.create({
-            amount: toStripeAmount(depositAmount, currency),
+            amount: toStripeAmount(pricing.depositAmount, currency),
             currency: STRIPE_CURRENCY[currency],
             customer: customerId,
             setup_future_usage: 'off_session', // saves card for T-3 balance charge
-            description: `Deposit: ${roomName} ${checkIn}–${checkOut} [${bookingRef}]`,
+            description: `Deposit: ${authoritativeRoomName} ${checkIn}–${checkOut} [${bookingRef}]`,
             metadata: {
                 type: 'booking_deposit',
                 bookingRef,
-                roomId,
-                roomName,
+                roomId: String(matchedRoom.id),
+                roomName: authoritativeRoomName,
                 checkIn,
                 checkOut,
-                nights: String(nights),
-                depositAmount: String(depositAmount),
-                balanceAmount: String(balanceAmount),
-                totalAmount: String(totalAmount),
-                adults: String(adults),
-                childrenJson: JSON.stringify(children ?? []),
+                nights: String(authoritativeNights),
+                depositAmount: String(pricing.depositAmount),
+                balanceAmount: String(pricing.balanceAmount),
+                totalAmount: String(pricing.totalAmount),
+                adults: String(numAdults),
+                childrenJson: JSON.stringify(childrenList),
                 guestName,
                 guestEmail,
-                guestPhone,
+                guestPhone: guestPhone ?? '',
                 specialRequests: specialRequests ?? '',
                 nipNumber: nipNumber ?? '',
-                voucherCode: voucherCode ?? '',
-                voucherAmount: String(voucherAmount ?? 0),
+                voucherCode: canonicalVoucherCode,
+                voucherAmount: String(pricing.voucherAmount),
                 locale,
                 currency,
-                originalPLNTotal: String(originalPLNTotal ?? ''),
+                originalPLNTotal: String(pricing.originalPLNTotal),
             },
         });
 
         return NextResponse.json({
             clientSecret: paymentIntent.client_secret,
-            bookingRef, // show the guest their ref in the confirmation step
+            bookingRef,
+            pricing,
         });
 
     } catch (err: any) {

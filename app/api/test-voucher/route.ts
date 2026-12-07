@@ -5,12 +5,14 @@ import { generateVoucherCode } from '@/lib/voucher-utils';
 
 export async function GET(request: Request) {
     try {
-        const url = new URL(request.url);
-        const secret = url.searchParams.get('secret');
+        if (process.env.NODE_ENV === 'production') {
+            return NextResponse.json({ error: 'Disabled in production' }, { status: 403 });
+        }
 
-        // Simple protection to prevent public abuse
-        if (secret !== process.env.STRIPE_WEBHOOK_SECRET?.slice(0, 5)) {
-            // Just use a simple check or allow it for now since it's dev
+        const expected = process.env.ADMIN_ACCESS_TOKEN;
+        const headerToken = request.headers.get('x-admin-secret');
+        if (!expected || headerToken !== expected) {
+            return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
         }
 
         const code = generateVoucherCode();
