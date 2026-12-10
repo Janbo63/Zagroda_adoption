@@ -5,6 +5,7 @@
  */
 
 import { zoho } from '@/lib/zoho';
+import { findVoucherRecordByCode } from '@/lib/voucher-server';
 
 // Zoho custom module API names — update if different in your setup
 const ZOHO_BOOKINGS_MODULE = 'Bookings';
@@ -177,17 +178,23 @@ export async function redeemVoucherInZoho(
     voucherCode: string,
     zohoDealId: string
 ): Promise<void> {
-    // Search for the voucher record in Zoho by code
-    const result = await zoho.searchRecord('Vouchers', `(Voucher_Code:equals:${voucherCode})`);
-    const voucher = result?.data?.[0];
+    const voucher = await findVoucherRecordByCode(voucherCode);
     if (!voucher) {
         console.warn(`Voucher ${voucherCode} not found in Zoho — skipping redemption`);
         return;
     }
 
+    const nextUsedCount = (Number(voucher.Used_Count) || 0) + 1;
+    const maxUses = Number(voucher.Max_Uses);
+    const exhausted = !Number.isFinite(maxUses) || maxUses <= 0 || nextUsedCount >= maxUses;
+    const redeemedDate = new Date().toISOString().split('T')[0];
+    const redemptionNote = `[Redeemed ${redeemedDate} | Booking ${zohoDealId}]`;
+    const existingDesc = typeof voucher.Description === 'string' ? voucher.Description.trim() : '';
+    const updatedDesc = existingDesc ? `${existingDesc}\n${redemptionNote}` : redemptionNote;
+
     await zoho.updateRecord('Vouchers', voucher.id, {
-        Status: 'Redeemed',
-        Redeemed_Date: new Date().toISOString().split('T')[0],
-        Booking_Deal_ID: zohoDealId,
+        Status: exhausted ? 'Used' : 'Active',
+        Used_Count: nextUsedCount,
+        Description: updatedDesc,
     });
 }

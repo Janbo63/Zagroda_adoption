@@ -257,13 +257,18 @@ export class ZohoCRM {
         });
 
         const recordData: any = {
+            "Voucher_Name": data.code,
             "Email": data.buyerEmail,
             "Recipient_Name": data.recipientName || "",
             "Expiration_Date": data.expirationDate,
             "Status": data.status,
             "Description": `Voucher Code: ${data.code}`,
+            "Discount_Type": "Fixed Amount",
             "Discount_Value": data.amount / 100,
-            "Discount_Currency": data.currency
+            "Discount_Currency": data.currency,
+            "Source": "Website",
+            "Max_Uses": 1,
+            "Used_Count": 0
         };
 
         // Link to contact if found/created
