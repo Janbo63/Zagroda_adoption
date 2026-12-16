@@ -36,65 +36,50 @@ export function ActivitiesContent({ locale }: { locale: string }) {
       </h1>
 
       {/* All-Weather Cosy Winter Barn Highlight Banner */}
-      <div className="mb-10 rounded-3xl overflow-hidden bg-gradient-to-br from-amber-50 via-orange-50/80 to-emerald-50 border-2 border-amber-300 shadow-xl text-stone-900">
+      <div className="mb-10 rounded-2xl overflow-hidden bg-white border border-stone-200 shadow-sm text-stone-900">
         <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
-          <div className="lg:col-span-5 p-3.5 bg-gradient-to-b from-emerald-900 via-red-950 to-amber-900 flex flex-col justify-center">
-            <div aria-hidden="true" className="flex items-center justify-between px-2 pb-2 text-xs select-none">
-              <span className="inline-block w-2.5 h-2.5 rounded-full bg-amber-300 shadow-[0_0_8px_#fcd34d] animate-pulse" />
-              <span>🌲</span>
-              <span className="inline-block w-2.5 h-2.5 rounded-full bg-red-400 shadow-[0_0_8px_#f87171]" />
-              <span>✨</span>
-              <span className="inline-block w-2.5 h-2.5 rounded-full bg-amber-200 shadow-[0_0_8px_#fde68a] animate-pulse" />
-              <span>🎄</span>
-              <span className="inline-block w-2.5 h-2.5 rounded-full bg-emerald-300 shadow-[0_0_8px_#6ee7b7]" />
-              <span>❄️</span>
-              <span className="inline-block w-2.5 h-2.5 rounded-full bg-amber-300 shadow-[0_0_8px_#fcd34d] animate-pulse" />
-            </div>
-            <div className="relative w-full aspect-[4/3] rounded-xl overflow-hidden ring-4 ring-amber-300/90 shadow-[0_0_25px_rgba(251,191,36,0.45)] bg-stone-900">
-              <Image
-                src="/images/activities/winter-barn.jpg"
-                alt={lb('barnImageAlt')}
-                fill
-                sizes="(max-width: 1024px) 100vw, 45vw"
-                className="object-cover"
-              />
-              <div aria-hidden="true" className="absolute top-2 left-2 bg-red-700/90 text-amber-100 border border-amber-300/80 px-2.5 py-0.5 rounded-full text-xs font-bold shadow-md">
-                🎄 Zima 2026
-              </div>
-              <div aria-hidden="true" className="absolute top-2 right-2 text-lg drop-shadow">
-                ❄️✨
-              </div>
-            </div>
+          <div className="lg:col-span-5 relative w-full aspect-[4/3] lg:aspect-auto lg:min-h-[300px] bg-stone-900 overflow-hidden">
+            <video
+              src="/videos/winter-barn.mp4"
+              poster="/images/activities/winter-barn.jpg"
+              autoPlay
+              muted
+              loop
+              playsInline
+              preload="metadata"
+              aria-label={lb('barnImageAlt')}
+              className="w-full h-full object-cover"
+            />
           </div>
-          <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between bg-white/90">
+          <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between bg-white">
             <div>
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-orange-800 bg-orange-100 border border-orange-200 px-3 py-1 rounded-full mb-3">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-stone-700 bg-stone-100 border border-stone-200 px-3 py-1 rounded-full mb-3">
                 <Home className="w-3.5 h-3.5 text-orange-600" />
                 {lb('barnBadge')}
               </span>
               <h2 className="text-2xl sm:text-3xl font-serif font-bold text-stone-900 tracking-tight mb-3 leading-snug">
                 {lb('barnTitle')}
               </h2>
-              <p className="text-stone-700 text-sm sm:text-base leading-relaxed mb-6">
+              <p className="text-stone-600 text-sm sm:text-base leading-relaxed mb-6">
                 {lb('barnDescription')}
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 pt-4 border-t border-amber-200">
+            <div className="flex flex-wrap items-center gap-3 pt-4 border-t border-stone-200">
               <a
                 href={BARN_REEL_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 bg-gradient-to-r from-red-600 to-orange-600 hover:from-red-700 hover:to-orange-700 text-white font-bold px-5 py-2.5 rounded-xl text-sm shadow-md transition-all min-h-[44px]"
+                className="inline-flex items-center gap-2 bg-orange-600 hover:bg-orange-700 text-white font-bold px-5 py-2.5 rounded-xl text-sm shadow-sm transition-colors min-h-[44px]"
               >
                 <Play className="w-4 h-4 fill-current" />
                 <span>{lb('watchReelCta')}</span>
               </a>
               <Link
                 href={`/${locale}/vouchers`}
-                className="inline-flex items-center gap-2 bg-red-50 hover:bg-red-100 text-red-800 border border-red-200 font-semibold px-4 py-2.5 rounded-xl text-sm transition-colors min-h-[44px]"
+                className="inline-flex items-center gap-2 bg-stone-50 hover:bg-stone-100 text-stone-800 border border-stone-300 font-semibold px-4 py-2.5 rounded-xl text-sm transition-colors min-h-[44px]"
               >
-                <Gift className="w-4 h-4 text-red-600" />
+                <Gift className="w-4 h-4 text-orange-600" />
                 <span>{lb('voucherCardCta')}</span>
               </Link>
               <Link
