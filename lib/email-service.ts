@@ -107,7 +107,7 @@ export class EmailService {
 
             const mailOptions = {
                 from: process.env.EMAIL_FROM || 'Zagroda Alpakoterapii <jeff@futuresolutionsjf.com>',
-                replyTo: process.env.CONTACT_EMAIL || 'info@zagrodaalpakoterapii.com',
+                replyTo: process.env.CONTACT_EMAIL || 'admin@zagrodaalpakoterapii.com',
                 to: data.email,
                 subject: subject,
                 html: html,
@@ -230,7 +230,7 @@ export class EmailService {
 
             const mailOptions: SendMailOptions = {
                 from: process.env.EMAIL_FROM || 'Zagroda Alpakoterapii <jeff@futuresolutionsjf.com>',
-                replyTo: process.env.CONTACT_EMAIL || 'info@zagrodaalpakoterapii.com',
+                replyTo: process.env.CONTACT_EMAIL || 'admin@zagrodaalpakoterapii.com',
                 to: data.toEmail,
                 subject: c.subject,
                 html,
@@ -369,7 +369,7 @@ export class EmailService {
      */
     async sendBookingToAdmin(data: BookingNotificationData): Promise<boolean> {
         try {
-            const recipients = process.env.ADMIN_EMAIL || process.env.CONTACT_EMAIL || 'janskifura@gmail.com,dordafura@gmail.com,info@zagrodaalpakoterapii.com';
+            const recipients = process.env.ADMIN_EMAIL || process.env.CONTACT_EMAIL || 'janskifura@gmail.com,dordafura@gmail.com,admin@zagrodaalpakoterapii.com';
             const subject = `🏡 New Website Booking [${data.bookingRef}]: ${data.guestName} (${data.checkIn} → ${data.checkOut})`;
             const foreignNote = data.paidCurrency !== 'PLN'
                 ? `<p><strong>Guest Paid Currency (${data.paidCurrency}):</strong> Deposit ${data.paidDepositDisplay} ${data.paidCurrency} paid | Balance ${data.balanceDisplay} ${data.paidCurrency}</p>`
@@ -445,7 +445,7 @@ export class EmailService {
 
             const info = await this.transporter.sendMail({
                 from: process.env.EMAIL_FROM || 'Zagroda Alpakoterapii <jeff@futuresolutionsjf.com>',
-                replyTo: process.env.CONTACT_EMAIL || 'info@zagrodaalpakoterapii.com',
+                replyTo: process.env.CONTACT_EMAIL || 'admin@zagrodaalpakoterapii.com',
                 to: data.guestEmail,
                 subject,
                 html,
@@ -474,7 +474,7 @@ export class EmailService {
 
             const mailOptions = {
                 from: process.env.EMAIL_FROM || 'Zagroda Alpakoterapii <jeff@futuresolutionsjf.com>',
-                to: process.env.ADMIN_EMAIL || 'admin@zagrodaalpakoterapii.com',
+                to: process.env.ADMIN_EMAIL || 'janskifura@gmail.com,dordafura@gmail.com,admin@zagrodaalpakoterapii.com',
                 subject: `[SYSTEM ALERT] ${subject}`,
                 html: html
             };
@@ -572,7 +572,7 @@ export class EmailService {
                                 <strong style="color: #5C4033;">Dorota &amp; Jan Fura — Zagroda Alpakoterapii</strong>
                             </p>
                             <p style="margin: 10px 0 0 0; color: #aaa; font-size: 12px;">
-                                If you have any questions, please contact us at info@zagrodaalpakoterapii.com
+                                If you have any questions, please contact us at ${process.env.CONTACT_EMAIL || 'admin@zagrodaalpakoterapii.com'}
                             </p>
                         </td>
                     </tr>
@@ -652,7 +652,7 @@ export class EmailService {
                                 <strong style="color: #5C4033;">Dorota i Jan Fura — Zagroda Alpakoterapii</strong>
                             </p>
                             <p style="margin: 10px 0 0 0; color: #aaa; font-size: 12px;">
-                                W razie pytań skontaktuj się z nami pod adresem info@zagrodaalpakoterapii.com
+                                W razie pytań skontaktuj się z nami pod adresem ${process.env.CONTACT_EMAIL || 'admin@zagrodaalpakoterapii.com'}
                             </p>
                         </td>
                     </tr>

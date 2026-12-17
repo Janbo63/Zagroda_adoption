@@ -6,13 +6,13 @@ stage: Build
 status: yellow
 owner: Robin
 goal: "Drive 10,000 PLN/mo net farm income for Dorota Fura via direct bookings, Living Website monthly bulletin (Pilot #1), Slow-Tourism PR, Corporate Staycations (ex-AlpAIka), vouchers, and alpaca adoptions"
-last_updated: 2026-12-16
-last_conversation_id: 34315dfb-24c9-457e-b768-cc49f6d72d70
-last_action: "2026-12-16 — [GREEN live] Replaced the AI winter-barn image and festive garland frame across SeasonalPromoCard.tsx, ActivitiesContent.tsx, and public/images/activities/winter-barn.jpg (also used on /adopt, /jesien, /agent-catalog.json) with the real Facebook barn alpaca video (public/videos/winter-barn.mp4, 3.23 MB H.264 4:3 muted loop from 20261123_163128.mp4) + real frame poster (169 KB), calm stone-200/white/orange-600 editorial styling, and accessible Play/Pause + prefers-reduced-motion controls (commit 9ed208b, GitHub Actions run 49894343864 success). Verified live: /videos/winter-barn.mp4 (HTTP 200, 3229902 B), /images/activities/winter-barn.jpg (HTTP 200, 169338 B), /pl & /pl/activities (HTTP 200, GA4 + single DOM). Prior Zoho Vouchers lookup fix (4a8c297) live; D3.4 Corporate Staycations untouched."
-next_action: "Jan to review live https://zagrodaalpakoterapii.com/pl barn video framing/brightness, decide Hostinger .env secret rotation (Option A vs defer), unlock Z3 (Forest Apartment) openToChannelsUntil in IzeraJizera, and launch W50/W51 Christmas Voucher + Jan-Feb 2027 Ferie campaign (docs/campaigns/w50-xmas-ferie-launch-pack-2026-12-10.md) + COM-05 TVP3 follow-up with Dorota Fura."
+last_updated: 2026-12-17
+last_conversation_id: baac4088-6fd4-45b1-9486-a59837cb49a6
+last_action: "2026-12-17 — Fixed live email bounce + pdfkit Docker crash + broken certificate mockup caught by live Teddy Gold adoption (999 PLN paid via /pl/adopt/success): replaced dead info@zagrodaalpakoterapii.com fallbacks and Hostinger .env CONTACT_EMAIL/ADMIN_EMAIL with verified admin@zagrodaalpakoterapii.com + janskifura@gmail.com,dordafura@gmail.com; bundled DejaVuSans*.ttf fonts in public/fonts/, added serverComponentsExternalPackages: ['pdfkit'] + Dockerfile permissions; redesigned CertificateGenerator as clean print-ready A4 vector PDF with circular real alpaca portraits (Alpacas/*.jpg); fixed VoucherGenerator message overlap; 12/12 unit tests + visual PNG checks + npm run build green. Staged Ewelina Chilmon Teddy Gold certificate preview & draft for Jan review (unsent)."
+next_action: "Jan to review Ewelina Chilmon Teddy Gold certificate preview (2HyyJkyb_preview.png) & say 'Send Ewelina'; check Dec 12 voucher ALPACA-V2XFL8 (100 EUR) PDF delivery; check live barn video framing, decide Hostinger .env secret rotation, and launch W51 Christmas Voucher + Jan-Feb 2027 Ferie campaign (Z1/Z2/Z3 unlocked in IzeraJizera) + COM-05 TVP3 with Dorota Fura."
 next_owner: Jan + Dorota Fura
 next_due: 2026-12-18
-waiting_on: "Jan live barn-video visual sign-off, Hostinger .env rotation decision (Option A/B), IzeraJizera Z3 openToChannelsUntil unlock, and Jan + Dorota Fura campaign launch"
+waiting_on: "Jan review of Ewelina Chilmon Teddy Gold preview PDF ('Send Ewelina'), ALPACA-V2XFL8 delivery check, live barn-video visual sign-off, Hostinger .env secret rotation decision, and Jan + Dorota Fura campaign launch"
 live_url: https://zagrodaalpakoterapii.com
 ---
 

@@ -20,11 +20,24 @@ export interface VoucherPDFData {
 export class VoucherGenerator {
     private outputDir: string;
     private logoPath: string;
+    private fontRegular: string;
+    private fontBold: string;
+    private fontOblique: string;
+    private hasBundledFonts: boolean;
 
     constructor() {
         // Output directory for generated vouchers
         this.outputDir = process.env.VOUCHER_STORAGE_PATH || path.join(process.cwd(), 'public', 'vouchers');
         this.logoPath = path.join(process.cwd(), 'public', 'images', 'zagrodanewlogo.png');
+
+        const fontsDir = path.join(process.cwd(), 'public', 'fonts');
+        const reg = path.join(fontsDir, 'DejaVuSans.ttf');
+        const bold = path.join(fontsDir, 'DejaVuSans-Bold.ttf');
+        const oblique = path.join(fontsDir, 'DejaVuSans-Oblique.ttf');
+        this.hasBundledFonts = fs.existsSync(reg) && fs.existsSync(bold) && fs.existsSync(oblique);
+        this.fontRegular = this.hasBundledFonts ? reg : 'Helvetica';
+        this.fontBold = this.hasBundledFonts ? bold : 'Helvetica-Bold';
+        this.fontOblique = this.hasBundledFonts ? oblique : 'Helvetica-Oblique';
 
         // Ensure output directory exists
         if (!fs.existsSync(this.outputDir)) {
@@ -40,11 +53,15 @@ export class VoucherGenerator {
         const filePath = path.join(this.outputDir, fileName);
 
         // Create PDF document (A5 Landscape: 595.28 x 419.53 points)
-        const doc = new PDFDocument({
+        const docOptions: any = {
             size: 'A5',
             layout: 'landscape',
             margins: { top: 40, bottom: 40, left: 40, right: 40 }
-        });
+        };
+        if (this.hasBundledFonts) {
+            docOptions.font = this.fontRegular;
+        }
+        const doc = new PDFDocument(docOptions);
 
         // Pipe to file
         const stream = fs.createWriteStream(filePath);
@@ -70,63 +87,55 @@ export class VoucherGenerator {
 
         // Logo (if exists)
         if (fs.existsSync(this.logoPath)) {
-            doc.image(this.logoPath, width / 2 - 30, 45, { width: 60 });
+            doc.image(this.logoPath, width / 2 - 28, 36, { width: 56 });
         }
 
         // Title
-        doc.moveDown(4);
-        doc.font('Helvetica-Bold')
-            .fontSize(24)
+        doc.font(this.fontBold)
+            .fontSize(22)
             .fillColor('#78350F') // Amber-900
-            .text('ZAGRODA ALPAKOTERAPII', { align: 'center' });
+            .text('ZAGRODA ALPAKOTERAPII', 40, 88, { align: 'center', width: width - 80 });
 
-        doc.font('Helvetica')
+        doc.font(this.fontRegular)
             .fontSize(10)
-            .text('Alpaca Therapy Farm', { align: 'center', characterSpacing: 2 });
-
-        doc.moveDown();
+            .text('Alpaca Therapy Farm', 40, 114, { align: 'center', width: width - 80, characterSpacing: 2 });
 
         // "GIFT VOUCHER"
-        doc.font('Helvetica-Bold')
-            .fontSize(16)
+        doc.font(this.fontBold)
+            .fontSize(15)
             .fillColor('#D97706') // Orange-600
-            .text('GIFT VOUCHER', { align: 'center', characterSpacing: 4 });
+            .text('GIFT VOUCHER', 40, 138, { align: 'center', width: width - 80, characterSpacing: 4 });
 
         // --- Value Section ---
         const amountDisplay = `${data.amount / 100} ${data.currency === 'EUR' ? '€' : 'zł'}`;
 
-        doc.moveDown();
-        doc.font('Helvetica-Bold')
-            .fontSize(48)
+        doc.font(this.fontBold)
+            .fontSize(46)
             .fillColor('#78350F')
-            .text(amountDisplay, { align: 'center' });
+            .text(amountDisplay, 40, 168, { align: 'center', width: width - 80 });
 
         // --- Details Section ---
-        doc.moveDown();
+        const startY = 242;
 
-        // To / From
-        const startY = doc.y;
+        doc.font(this.fontBold).fontSize(12).fillColor('#4B5563').text('To:', 60, startY);
+        doc.font(this.fontRegular).text(data.recipientName || 'You', 90, startY, { width: 245 });
 
-        doc.font('Helvetica-Bold').fontSize(12).fillColor('#4B5563').text('To:', 60, startY);
-        doc.font('Helvetica').text(data.recipientName || 'You', 90, startY);
-
-        doc.font('Helvetica-Bold').text('From:', 350, startY);
-        doc.font('Helvetica').text(data.buyerName, 400, startY);
+        doc.font(this.fontBold).text('From:', 350, startY);
+        doc.font(this.fontRegular).text(data.buyerName, 400, startY, { width: 155 });
 
         // Message (if exists)
         if (data.personalMessage) {
-            doc.moveDown();
-            doc.font('Helvetica-Oblique')
+            doc.font(this.fontOblique)
                 .fontSize(11)
                 .fillColor('#4B5563')
-                .text(`"${data.personalMessage}"`, 60, doc.y, {
+                .text(`"${data.personalMessage}"`, 60, 272, {
                     align: 'center',
                     width: width - 120
                 });
         }
 
         // --- Footer / Code ---
-        const bottomY = height - 100;
+        const bottomY = height - 90;
 
         // Voucher Code Box
         doc.rect(width / 2 - 100, bottomY, 200, 30)
@@ -134,15 +143,15 @@ export class VoucherGenerator {
             .stroke('#D97706');
 
         doc.fontSize(14)
-            .font('Courier-Bold')
+            .font(this.fontBold)
             .fillColor('#000000')
-            .text(data.code, 0, bottomY + 8, { align: 'center', width: width });
+            .text(data.code, 0, bottomY + 7, { align: 'center', width: width });
 
         // Valid until
         doc.fontSize(9)
-            .font('Helvetica')
+            .font(this.fontRegular)
             .fillColor('#6B7280')
-            .text(`Valid until: ${data.expiryDate}`, 0, bottomY + 36, { align: 'center', width: width });
+            .text(`Valid until: ${data.expiryDate}`, 0, bottomY + 38, { align: 'center', width: width });
 
         // Finalize PDF
         doc.end();

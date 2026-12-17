@@ -34,7 +34,7 @@ export async function GET(request: Request) {
 
         console.log('Sending email...');
         const emailSent = await emailService.sendVoucherToAdmin({
-            adminEmail: 'info@zagrodaalpakoterapii.com', // Override with env var if needed, or matches default
+            adminEmail: process.env.ADMIN_EMAIL || process.env.CONTACT_EMAIL || 'admin@zagrodaalpakoterapii.com',
             voucherCode: code,
             amount: 5000,
             currency: 'EUR',
