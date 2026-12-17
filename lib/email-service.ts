@@ -369,7 +369,7 @@ export class EmailService {
      */
     async sendBookingToAdmin(data: BookingNotificationData): Promise<boolean> {
         try {
-            const recipients = process.env.ADMIN_EMAIL || process.env.CONTACT_EMAIL || 'janskifura@gmail.com,dordafura@gmail.com,admin@zagrodaalpakoterapii.com';
+            const recipients = process.env.ADMIN_EMAIL || process.env.CONTACT_EMAIL || 'janskifura@gmail.com,fura.dorota@wp.pl,dordafura@gmail.com,admin@zagrodaalpakoterapii.com';
             const subject = `🏡 New Website Booking [${data.bookingRef}]: ${data.guestName} (${data.checkIn} → ${data.checkOut})`;
             const foreignNote = data.paidCurrency !== 'PLN'
                 ? `<p><strong>Guest Paid Currency (${data.paidCurrency}):</strong> Deposit ${data.paidDepositDisplay} ${data.paidCurrency} paid | Balance ${data.balanceDisplay} ${data.paidCurrency}</p>`
@@ -474,7 +474,7 @@ export class EmailService {
 
             const mailOptions = {
                 from: process.env.EMAIL_FROM || 'Zagroda Alpakoterapii <jeff@futuresolutionsjf.com>',
-                to: process.env.ADMIN_EMAIL || 'janskifura@gmail.com,dordafura@gmail.com,admin@zagrodaalpakoterapii.com',
+                to: process.env.ADMIN_EMAIL || 'janskifura@gmail.com,fura.dorota@wp.pl,dordafura@gmail.com,admin@zagrodaalpakoterapii.com',
                 subject: `[SYSTEM ALERT] ${subject}`,
                 html: html
             };

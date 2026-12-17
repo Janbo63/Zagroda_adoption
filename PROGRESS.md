@@ -9,10 +9,10 @@ goal: "Drive 10,000 PLN/mo net farm income for Dorota Fura via direct bookings, 
 last_updated: 2026-12-17
 last_conversation_id: baac4088-6fd4-45b1-9486-a59837cb49a6
 last_action: "2026-12-17 — Fixed live email bounce + pdfkit Docker crash + broken certificate mockup caught by live Teddy Gold adoption (999 PLN paid via /pl/adopt/success): replaced dead info@zagrodaalpakoterapii.com fallbacks and Hostinger .env CONTACT_EMAIL/ADMIN_EMAIL with verified admin@zagrodaalpakoterapii.com + janskifura@gmail.com,dordafura@gmail.com; bundled DejaVuSans*.ttf fonts in public/fonts/, added serverComponentsExternalPackages: ['pdfkit'] + Dockerfile permissions; redesigned CertificateGenerator as clean print-ready A4 vector PDF with circular real alpaca portraits (Alpacas/*.jpg); fixed VoucherGenerator message overlap; 12/12 unit tests + visual PNG checks + npm run build green. Staged Ewelina Chilmon Teddy Gold certificate preview & draft for Jan review (unsent)."
-next_action: "Jan to review Ewelina Chilmon Teddy Gold certificate preview (2HyyJkyb_preview.png) & say 'Send Ewelina'; check Dec 12 voucher ALPACA-V2XFL8 (100 EUR) PDF delivery; check live barn video framing, decide Hostinger .env secret rotation, and launch W51 Christmas Voucher + Jan-Feb 2027 Ferie campaign (Z1/Z2/Z3 unlocked in IzeraJizera) + COM-05 TVP3 with Dorota Fura."
+next_action: "Dorota/Jan to forward the 3-page Patryk Szarejko Teddy Gold pack (Certyfikat-Adopcji-Teddy-PatrykSzarejko.pdf + Teddy.jpg) to ewelinachilmon@wp.pl; implement EVO-006 4-Layer Money-Path QA Gate + optional Gift/Recipient Name (recipientName) field on /adopt checkout + mirror 3-page luxury green-and-gold certificate+benefits PDF style in CertificateGenerator; check Dec 12 voucher ALPACA-V2XFL8 PDF delivery; launch W51 Christmas Voucher + Jan-Feb 2027 Ferie campaign with Dorota Fura."
 next_owner: Jan + Dorota Fura
 next_due: 2026-12-18
-waiting_on: "Jan review of Ewelina Chilmon Teddy Gold preview PDF ('Send Ewelina'), ALPACA-V2XFL8 delivery check, live barn-video visual sign-off, Hostinger .env secret rotation decision, and Jan + Dorota Fura campaign launch"
+waiting_on: "Dorota/Jan forward of 3-page Patryk Szarejko pack + Ewelina stay/shipping details; EVO-006 Money-Path QA Gate + /adopt recipientName + 3-page CertificateGenerator style; ALPACA-V2XFL8 delivery check; Jan + Dorota Fura W51 campaign launch"
 live_url: https://zagrodaalpakoterapii.com
 ---
 

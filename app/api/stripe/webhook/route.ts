@@ -120,7 +120,7 @@ export async function POST(req: Request) {
                     // Notify admin about the new adoption
                     try {
                         await emailService.sendAdoptionToAdmin({
-                            adminEmail: process.env.ADMIN_EMAIL || process.env.CONTACT_EMAIL || 'janskifura@gmail.com,dordafura@gmail.com,admin@zagrodaalpakoterapii.com',
+                            adminEmail: process.env.ADMIN_EMAIL || process.env.CONTACT_EMAIL || 'janskifura@gmail.com,fura.dorota@wp.pl,dordafura@gmail.com,admin@zagrodaalpakoterapii.com',
                             adopterName: customerName || 'Unknown',
                             adopterEmail: customerEmail || 'unknown@stripe.com',
                             alpacaName: session.metadata.alpaca,
@@ -200,7 +200,7 @@ export async function POST(req: Request) {
                     }
 
                     await emailService.sendVoucherToAdmin({
-                        adminEmail: process.env.ADMIN_EMAIL || process.env.CONTACT_EMAIL || 'janskifura@gmail.com,dordafura@gmail.com,admin@zagrodaalpakoterapii.com',
+                        adminEmail: process.env.ADMIN_EMAIL || process.env.CONTACT_EMAIL || 'janskifura@gmail.com,fura.dorota@wp.pl,dordafura@gmail.com,admin@zagrodaalpakoterapii.com',
                         voucherCode: session.metadata.voucherCode,
                         amount: session.amount_total || 0,
                         currency: session.currency?.toUpperCase() || 'PLN',
