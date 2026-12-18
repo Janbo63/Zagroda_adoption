@@ -16,6 +16,8 @@ import { SUPPORTED_CURRENCIES, STRIPE_CURRENCY, toStripeAmount, type Currency } 
 import { getAvailability } from '@/lib/beds25';
 import { validateVoucherCode } from '@/lib/voucher-server';
 import { computeBookingPricing } from '@/lib/booking-pricing';
+import { emailService } from '@/lib/email-service';
+import { logToStef } from '@/lib/stef-logger';
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { apiVersion: '2026-01-28.clover' as any });
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -27,8 +29,9 @@ function generateBookingRef(): string {
 }
 
 export async function POST(req: Request) {
+    let reqBody: any = {};
     try {
-        const body = await req.json();
+        reqBody = await req.json();
         const {
             roomId,
             checkIn,
@@ -43,7 +46,7 @@ export async function POST(req: Request) {
             voucherCode,
             locale = 'pl',
             currency: rawCurrency = 'PLN',
-        } = body;
+        } = reqBody;
 
         // Basic validation (ignore client-supplied financial fields)
         if (!roomId || !checkIn || !checkOut || !guestEmail || !guestName) {
@@ -166,6 +169,34 @@ export async function POST(req: Request) {
             },
         });
 
+        try {
+            await emailService.sendPurchaseAttemptToAdmin({
+                flow: 'booking',
+                stage: 'attempt_started',
+                amountDisplay: `${pricing.depositAmount} ${currency} deposit / ${pricing.totalAmount} ${currency} total`,
+                customerName: guestName,
+                customerEmail: guestEmail,
+                customerPhone: guestPhone || undefined,
+                reference: bookingRef,
+                summary: `Stay booking attempt: ${authoritativeRoomName} (${checkIn} -> ${checkOut}, ${authoritativeNights}n)`,
+                details: {
+                    Room: authoritativeRoomName,
+                    Dates: `${checkIn} -> ${checkOut} (${authoritativeNights} nights)`,
+                    Guests: `${numAdults} adults, ${childrenList.length} children`,
+                    Voucher: canonicalVoucherCode || 'none',
+                    Locale: locale,
+                },
+                stripeId: paymentIntent.id,
+            });
+        } catch (notifyErr) {
+            console.error('[/api/booking/intent] Attempt Alert Error:', notifyErr);
+            void logToStef('critical', 'Failed to send booking attempt alert', {
+                bookingRef,
+                guestEmail,
+                error: notifyErr instanceof Error ? notifyErr.message : String(notifyErr),
+            });
+        }
+
         return NextResponse.json({
             clientSecret: paymentIntent.client_secret,
             bookingRef,
@@ -174,6 +205,26 @@ export async function POST(req: Request) {
 
     } catch (err: any) {
         console.error('[/api/booking/intent] Error:', err);
+        void emailService.sendPurchaseAttemptToAdmin({
+            flow: 'booking',
+            stage: 'attempt_error',
+            amountDisplay: String(reqBody?.currency || 'PLN'),
+            customerName: reqBody?.guestName || undefined,
+            customerEmail: reqBody?.guestEmail || undefined,
+            customerPhone: reqBody?.guestPhone || undefined,
+            summary: `Stay booking initialization failed (${reqBody?.checkIn || '?'} -> ${reqBody?.checkOut || '?'})`,
+            details: {
+                RoomId: reqBody?.roomId,
+                Dates: `${reqBody?.checkIn || '?'} -> ${reqBody?.checkOut || '?'}`,
+                Locale: reqBody?.locale || 'pl',
+            },
+            errorMessage: err?.message || String(err),
+        });
+        void logToStef('critical', 'Booking intent initialization failed', {
+            guestEmail: reqBody?.guestEmail,
+            roomId: reqBody?.roomId,
+            error: err?.message || String(err),
+        });
         return NextResponse.json(
             { error: err.message || 'Failed to prepare payment' },
             { status: 500 }

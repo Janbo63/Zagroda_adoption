@@ -7,7 +7,8 @@
     "build": "node scripts/build-stall.js && cross-env NEXT_TELEMETRY_DISABLED=1 NODE_OPTIONS='--max-old-space-size=8192' next build && node scripts/copy-public.js",
     "start": "next start",
     "lint": "next lint",
-    "lint:fix": "next lint --fix"
+    "lint:fix": "next lint --fix",
+    "test": "node --test scripts/test-booking-pricing.mjs scripts/test-voucher-lookup.mjs scripts/test-pdf-generators.mjs scripts/test-money-paths.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.19.2",

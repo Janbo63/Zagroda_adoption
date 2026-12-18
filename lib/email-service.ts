@@ -5,6 +5,39 @@
 
 import nodemailer, { type SendMailOptions, type Transporter } from 'nodemailer';
 import fs from 'fs';
+import { logToStef } from '@/lib/stef-logger';
+
+const MANDATORY_ADMIN_RECIPIENTS = [
+    'jan@futuresolutionsjf.com',
+    'fura.dorota@wp.pl',
+    'janskifura@gmail.com',
+    'admin@zagrodaalpakoterapii.com',
+];
+
+const DEAD_ADMIN_EMAILS = new Set(['info@zagrodaalpakoterapii.com']);
+
+/**
+ * Resolve deduplicated admin notification recipients, ALWAYS guaranteeing
+ * jan@futuresolutionsjf.com and fura.dorota@wp.pl and stripping dead addresses.
+ */
+export function getAdminRecipients(override?: string): string {
+    const rawTokens = [
+        ...(override ? override.split(/[,;]+/) : []),
+        ...(process.env.ADMIN_EMAIL ? process.env.ADMIN_EMAIL.split(/[,;]+/) : []),
+        ...MANDATORY_ADMIN_RECIPIENTS,
+    ];
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const token of rawTokens) {
+        const addr = token.trim();
+        if (!addr) continue;
+        const lower = addr.toLowerCase();
+        if (DEAD_ADMIN_EMAILS.has(lower) || seen.has(lower)) continue;
+        seen.add(lower);
+        result.push(addr);
+    }
+    return result.join(',');
+}
 
 export interface CertificateEmailData {
     email: string;
@@ -15,13 +48,13 @@ export interface CertificateEmailData {
 }
 
 export interface VoucherEmailData {
-    adminEmail: string;
+    adminEmail?: string;
     voucherCode: string;
     amount: number;
     currency: string;
     buyerName: string;
     buyerEmail: string;
-    pdfPath: string;
+    pdfPath?: string;
     recipientEmail?: string;
     customerEmailSent?: boolean;
 }
@@ -41,13 +74,27 @@ export interface CustomerVoucherEmailData {
 }
 
 export interface AdoptionAdminEmailData {
-    adminEmail: string;
+    adminEmail?: string;
     adopterName: string;
     adopterEmail: string;
     alpacaName: string;
     tier: string;
     amount: number;
     pdfPath?: string;
+}
+
+export interface PurchaseAttemptEmailData {
+    flow: 'adoption' | 'voucher' | 'booking';
+    stage: 'attempt_started' | 'attempt_error' | 'payment_failed' | 'checkout_expired';
+    amountDisplay: string;
+    customerName?: string;
+    customerEmail?: string;
+    customerPhone?: string;
+    reference?: string;
+    summary: string;
+    details?: Record<string, string | number | undefined>;
+    errorMessage?: string;
+    stripeId?: string;
 }
 
 export interface BookingNotificationData {
@@ -125,6 +172,11 @@ export class EmailService {
             return true;
         } catch (error) {
             console.error('Error sending certificate email:', error);
+            void logToStef('critical', 'Failed sending adoption certificate email to customer', {
+                email: data.email,
+                alpacaName: data.alpacaName,
+                error: error instanceof Error ? error.message : String(error),
+            });
             return false;
         }
     }
@@ -252,6 +304,11 @@ export class EmailService {
             return true;
         } catch (error) {
             console.error('Error sending customer voucher email:', error);
+            void logToStef('critical', 'Failed sending voucher PDF email to customer', {
+                toEmail: data.toEmail,
+                voucherCode: data.voucherCode,
+                error: error instanceof Error ? error.message : String(error),
+            });
             return false;
         }
     }
@@ -264,47 +321,54 @@ export class EmailService {
             const subject = `🎫 New Voucher Order: ${data.voucherCode}`;
             const amountDisplay = `${data.amount / 100} ${data.currency}`;
             const deliveryTarget = data.recipientEmail || data.buyerEmail;
+            const hasPdf = Boolean(data.pdfPath && fs.existsSync(data.pdfPath));
             const statusLine = data.customerEmailSent === true
-                ? `<span style="color: #059669; font-weight: bold;">✅ Automatically emailed PDF to ${deliveryTarget}.</span>`
+                ? `<span style="color: #059669; font-weight: bold;">✅ Automatically emailed PDF to ${this.escapeHtml(deliveryTarget)}.</span>`
                 : data.customerEmailSent === false
-                    ? `<span style="color: #dc2626; font-weight: bold;">⚠️ Automatic customer email did not send — please forward this PDF to ${deliveryTarget}.</span>`
+                    ? `<span style="color: #dc2626; font-weight: bold;">⚠️ Automatic customer email did not send — please forward this PDF to ${this.escapeHtml(deliveryTarget)}.</span>`
                     : `<strong>Action Required:</strong> Review and forward this PDF to the buyer/recipient.`;
 
             const html = `
                 <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
                     <h1 style="color: #D97706;">New Voucher Purchased! 🎫</h1>
                     <div style="background-color: #f9fafb; padding: 20px; border-radius: 8px; border: 1px solid #e5e7eb;">
-                        <p><strong>Buyer:</strong> ${data.buyerName} (<a href="mailto:${data.buyerEmail}">${data.buyerEmail}</a>)</p>
-                        ${data.recipientEmail ? `<p><strong>Recipient Email:</strong> <a href="mailto:${data.recipientEmail}">${data.recipientEmail}</a></p>` : ''}
-                        <p><strong>Amount:</strong> ${amountDisplay}</p>
-                        <p><strong>Code:</strong> <code style="background: #fee2e2; padding: 4px 8px; border-radius: 4px; font-weight: bold;">${data.voucherCode}</code></p>
+                        <p><strong>Buyer:</strong> ${this.escapeHtml(data.buyerName)} (<a href="mailto:${this.escapeHtml(data.buyerEmail)}">${this.escapeHtml(data.buyerEmail)}</a>)</p>
+                        ${data.recipientEmail ? `<p><strong>Recipient Email:</strong> <a href="mailto:${this.escapeHtml(data.recipientEmail)}">${this.escapeHtml(data.recipientEmail)}</a></p>` : ''}
+                        <p><strong>Amount:</strong> ${this.escapeHtml(amountDisplay)}</p>
+                        <p><strong>Code:</strong> <code style="background: #fee2e2; padding: 4px 8px; border-radius: 4px; font-weight: bold;">${this.escapeHtml(data.voucherCode)}</code></p>
                     </div>
                     <p style="margin-top: 20px; line-height: 1.6;">
-                        Please find the generated voucher PDF attached.<br>
+                        ${hasPdf ? 'Please find the generated voucher PDF attached.<br>' : '⚠️ Voucher PDF generation failed — check Stef logs and generate manually.<br>'}
                         ${statusLine}
                     </p>
                 </div>
             `;
 
-            const mailOptions = {
+            const mailOptions: SendMailOptions = {
                 from: process.env.EMAIL_FROM || 'Zagroda Alpakoterapii <jeff@futuresolutionsjf.com>',
-                to: data.adminEmail,
-                subject: subject,
-                html: html,
-                attachments: [
+                to: getAdminRecipients(data.adminEmail),
+                subject,
+                html,
+            };
+            if (hasPdf && data.pdfPath) {
+                mailOptions.attachments = [
                     {
                         filename: `Voucher-${data.voucherCode}.pdf`,
                         path: data.pdfPath,
-                        contentType: 'application/pdf'
-                    }
-                ]
-            };
+                        contentType: 'application/pdf',
+                    },
+                ];
+            }
 
             const info = await this.transporter.sendMail(mailOptions);
             console.log('Voucher email sent to admin:', info.messageId);
             return true;
         } catch (error) {
             console.error('Error sending voucher email:', error);
+            void logToStef('critical', 'Failed sending voucher admin notification email', {
+                voucherCode: data.voucherCode,
+                error: error instanceof Error ? error.message : String(error),
+            });
             return false;
         }
     }
@@ -321,10 +385,10 @@ export class EmailService {
                 <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
                     <h1 style="color: #10b981;">New Alpaca Adoption! 🦙</h1>
                     <div style="background-color: #ecfdf5; padding: 20px; border-radius: 8px; border: 1px solid #a7f3d0;">
-                        <p><strong>Adopter:</strong> ${data.adopterName} (<a href="mailto:${data.adopterEmail}">${data.adopterEmail}</a>)</p>
-                        <p><strong>Alpaca:</strong> ${data.alpacaName}</p>
-                        <p><strong>Tier:</strong> <span style="background: #d1fae5; padding: 4px 8px; border-radius: 4px; font-weight: bold;">${data.tier.toUpperCase()}</span></p>
-                        <p><strong>Amount:</strong> ${amountDisplay}</p>
+                        <p><strong>Adopter:</strong> ${this.escapeHtml(data.adopterName)} (<a href="mailto:${this.escapeHtml(data.adopterEmail)}">${this.escapeHtml(data.adopterEmail)}</a>)</p>
+                        <p><strong>Alpaca:</strong> ${this.escapeHtml(data.alpacaName)}</p>
+                        <p><strong>Tier:</strong> <span style="background: #d1fae5; padding: 4px 8px; border-radius: 4px; font-weight: bold;">${this.escapeHtml(data.tier.toUpperCase())}</span></p>
+                        <p><strong>Amount:</strong> ${this.escapeHtml(amountDisplay)}</p>
                     </div>
                     <p style="margin-top: 20px; line-height: 1.6;">
                         A new adoption has been confirmed and paid via Stripe.<br>
@@ -337,22 +401,19 @@ export class EmailService {
                 </div>
             `;
 
-            const mailOptions: any = {
+            const mailOptions: SendMailOptions = {
                 from: process.env.EMAIL_FROM || 'Zagroda Alpakoterapii <jeff@futuresolutionsjf.com>',
-                to: data.adminEmail,
+                to: getAdminRecipients(data.adminEmail),
                 subject,
                 html,
             };
 
-            if (data.pdfPath) {
-                const fs = await import('fs');
-                if (fs.existsSync(data.pdfPath)) {
-                    mailOptions.attachments = [{
-                        filename: `Adoption-Certificate-${data.alpacaName}.pdf`,
-                        path: data.pdfPath,
-                        contentType: 'application/pdf'
-                    }];
-                }
+            if (data.pdfPath && fs.existsSync(data.pdfPath)) {
+                mailOptions.attachments = [{
+                    filename: `Adoption-Certificate-${data.alpacaName}.pdf`,
+                    path: data.pdfPath,
+                    contentType: 'application/pdf',
+                }];
             }
 
             const info = await this.transporter.sendMail(mailOptions);
@@ -360,6 +421,11 @@ export class EmailService {
             return true;
         } catch (error) {
             console.error('Error sending adoption admin email:', error);
+            void logToStef('critical', 'Failed sending adoption admin notification email', {
+                adopterEmail: data.adopterEmail,
+                alpacaName: data.alpacaName,
+                error: error instanceof Error ? error.message : String(error),
+            });
             return false;
         }
     }
@@ -369,28 +435,28 @@ export class EmailService {
      */
     async sendBookingToAdmin(data: BookingNotificationData): Promise<boolean> {
         try {
-            const recipients = process.env.ADMIN_EMAIL || process.env.CONTACT_EMAIL || 'janskifura@gmail.com,fura.dorota@wp.pl,dordafura@gmail.com,admin@zagrodaalpakoterapii.com';
+            const recipients = getAdminRecipients();
             const subject = `🏡 New Website Booking [${data.bookingRef}]: ${data.guestName} (${data.checkIn} → ${data.checkOut})`;
             const foreignNote = data.paidCurrency !== 'PLN'
-                ? `<p><strong>Guest Paid Currency (${data.paidCurrency}):</strong> Deposit ${data.paidDepositDisplay} ${data.paidCurrency} paid | Balance ${data.balanceDisplay} ${data.paidCurrency}</p>`
+                ? `<p><strong>Guest Paid Currency (${this.escapeHtml(data.paidCurrency)}):</strong> Deposit ${data.paidDepositDisplay} ${this.escapeHtml(data.paidCurrency)} paid | Balance ${data.balanceDisplay} ${this.escapeHtml(data.paidCurrency)}</p>`
                 : '';
 
             const html = `
                 <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
                     <h1 style="color: #059669;">New Website Booking Confirmed! 🏡🦙</h1>
                     <div style="background-color: #ecfdf5; padding: 20px; border-radius: 8px; border: 1px solid #a7f3d0;">
-                        <p><strong>Booking Ref:</strong> <code>${data.bookingRef}</code></p>
-                        <p><strong>Room:</strong> ${data.roomName}</p>
-                        <p><strong>Dates:</strong> ${data.checkIn} → ${data.checkOut} (${data.nights} nights)</p>
-                        <p><strong>Guest:</strong> ${data.guestName} (<a href="mailto:${data.guestEmail}">${data.guestEmail}</a> | ${data.guestPhone})</p>
-                        <p><strong>Occupancy:</strong> ${data.adults} adult(s), ${data.childrenCount} child(ren)${data.childrenAges ? ` (${data.childrenAges})` : ''}</p>
-                        ${data.voucherCode ? `<p><strong>Voucher Applied:</strong> ${data.voucherCode}</p>` : ''}
+                        <p><strong>Booking Ref:</strong> <code>${this.escapeHtml(data.bookingRef)}</code></p>
+                        <p><strong>Room:</strong> ${this.escapeHtml(data.roomName)}</p>
+                        <p><strong>Dates:</strong> ${this.escapeHtml(data.checkIn)} → ${this.escapeHtml(data.checkOut)} (${data.nights} nights)</p>
+                        <p><strong>Guest:</strong> ${this.escapeHtml(data.guestName)} (<a href="mailto:${this.escapeHtml(data.guestEmail)}">${this.escapeHtml(data.guestEmail)}</a> | ${this.escapeHtml(data.guestPhone)})</p>
+                        <p><strong>Occupancy:</strong> ${data.adults} adult(s), ${data.childrenCount} child(ren)${data.childrenAges ? ` (${this.escapeHtml(data.childrenAges)})` : ''}</p>
+                        ${data.voucherCode ? `<p><strong>Voucher Applied:</strong> ${this.escapeHtml(data.voucherCode)}</p>` : ''}
                         <hr style="border: 0; border-top: 1px solid #a7f3d0; margin: 12px 0;" />
                         <p><strong>Total Stay (Net PLN):</strong> ${data.totalPLN.toFixed(2)} PLN</p>
                         <p><strong>10% Deposit Paid (Stripe):</strong> <span style="color: #059669; font-weight: bold;">${data.depositPLN.toFixed(2)} PLN</span></p>
                         <p><strong>90% Balance Due:</strong> <strong>${data.balancePLN.toFixed(2)} PLN</strong></p>
                         ${foreignNote}
-                        ${data.specialRequests ? `<p><strong>Special Requests / Notes:</strong> ${data.specialRequests}</p>` : ''}
+                        ${data.specialRequests ? `<p><strong>Special Requests / Notes:</strong> ${this.escapeHtml(data.specialRequests)}</p>` : ''}
                     </div>
                 </div>
             `;
@@ -405,6 +471,107 @@ export class EmailService {
             return true;
         } catch (error) {
             console.error('Error sending booking admin notification:', error);
+            void logToStef('critical', 'Failed sending booking admin notification email', {
+                bookingRef: data.bookingRef,
+                guestEmail: data.guestEmail,
+                error: error instanceof Error ? error.message : String(error),
+            });
+            return false;
+        }
+    }
+
+    /**
+     * Send immediate admin notification whenever a customer starts, fails, or abandons a purchase attempt
+     */
+    async sendPurchaseAttemptToAdmin(data: PurchaseAttemptEmailData): Promise<boolean> {
+        try {
+            const stageConfig: Record<PurchaseAttemptEmailData['stage'], { badge: string; title: string; color: string; bg: string; border: string }> = {
+                attempt_started: {
+                    badge: '🛒 Purchase Attempt',
+                    title: 'Customer Started Checkout / Payment',
+                    color: '#1d4ed8',
+                    bg: '#eff6ff',
+                    border: '#bfdbfe',
+                },
+                payment_failed: {
+                    badge: '❌ Payment Failed',
+                    title: 'Stripe Card / Payment Failed',
+                    color: '#dc2626',
+                    bg: '#fef2f2',
+                    border: '#fecaca',
+                },
+                checkout_expired: {
+                    badge: '⏳ Checkout Abandoned/Expired',
+                    title: 'Customer Left Stripe Checkout Unpaid',
+                    color: '#d97706',
+                    bg: '#fffbeb',
+                    border: '#fde68a',
+                },
+                attempt_error: {
+                    badge: '🚨 Checkout Error',
+                    title: 'Checkout Initialization Error',
+                    color: '#dc2626',
+                    bg: '#fef2f2',
+                    border: '#fecaca',
+                },
+            };
+
+            const cfg = stageConfig[data.stage];
+            const flowLabel = data.flow.toUpperCase();
+            const subject = `${cfg.badge} [${flowLabel}]: ${data.summary} (${data.amountDisplay})`;
+            const cetTime = new Date().toLocaleString('en-GB', {
+                timeZone: 'Europe/Warsaw',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+            });
+
+            const detailRows = Object.entries(data.details || {})
+                .filter(([, v]) => v !== undefined && String(v).trim() !== '')
+                .map(([k, v]) => `<p style="margin: 5px 0;"><strong>${this.escapeHtml(k)}:</strong> ${this.escapeHtml(String(v))}</p>`)
+                .join('');
+
+            const html = `
+                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1f2937;">
+                    <h1 style="color: ${cfg.color}; margin-bottom: 12px;">${cfg.title}</h1>
+                    <div style="background-color: ${cfg.bg}; padding: 18px; border-radius: 8px; border: 1px solid ${cfg.border};">
+                        <p style="margin: 5px 0;"><strong>Time (CET/CEST):</strong> ${this.escapeHtml(cetTime)}</p>
+                        <p style="margin: 5px 0;"><strong>Flow:</strong> ${this.escapeHtml(flowLabel)} (${this.escapeHtml(data.stage)})</p>
+                        <p style="margin: 5px 0;"><strong>Summary:</strong> ${this.escapeHtml(data.summary)}</p>
+                        <p style="margin: 5px 0;"><strong>Amount:</strong> ${this.escapeHtml(data.amountDisplay)}</p>
+                        ${data.customerName ? `<p style="margin: 5px 0;"><strong>Customer Name:</strong> ${this.escapeHtml(data.customerName)}</p>` : ''}
+                        ${data.customerEmail ? `<p style="margin: 5px 0;"><strong>Customer Email:</strong> <a href="mailto:${this.escapeHtml(data.customerEmail)}">${this.escapeHtml(data.customerEmail)}</a></p>` : ''}
+                        ${data.customerPhone ? `<p style="margin: 5px 0;"><strong>Phone:</strong> ${this.escapeHtml(data.customerPhone)}</p>` : ''}
+                        ${data.reference ? `<p style="margin: 5px 0;"><strong>Reference:</strong> <code>${this.escapeHtml(data.reference)}</code></p>` : ''}
+                        ${data.stripeId ? `<p style="margin: 5px 0;"><strong>Stripe ID:</strong> <code>${this.escapeHtml(data.stripeId)}</code></p>` : ''}
+                        ${detailRows}
+                        ${data.errorMessage ? `<p style="margin: 10px 0 0 0; color: #991b1b;"><strong>Error:</strong> ${this.escapeHtml(data.errorMessage)}</p>` : ''}
+                    </div>
+                    <p style="margin-top: 16px; font-size: 13px; color: #4b5563;">
+                        <a href="https://dashboard.stripe.com/payments" style="color: #1d4ed8;">Open Stripe Payments Dashboard</a>
+                    </p>
+                </div>
+            `;
+
+            const info = await this.transporter.sendMail({
+                from: process.env.EMAIL_FROM || 'Zagroda Alpakoterapii <jeff@futuresolutionsjf.com>',
+                to: getAdminRecipients(),
+                subject,
+                html,
+            });
+            console.log(`Purchase attempt alert (${data.stage}) sent:`, info.messageId);
+            return true;
+        } catch (error) {
+            console.error('Error sending purchase attempt alert:', error);
+            void logToStef('critical', 'Failed sending purchase attempt alert email', {
+                flow: data.flow,
+                stage: data.stage,
+                reference: data.reference,
+                error: error instanceof Error ? error.message : String(error),
+            });
             return false;
         }
     }
@@ -474,7 +641,7 @@ export class EmailService {
 
             const mailOptions = {
                 from: process.env.EMAIL_FROM || 'Zagroda Alpakoterapii <jeff@futuresolutionsjf.com>',
-                to: process.env.ADMIN_EMAIL || 'janskifura@gmail.com,fura.dorota@wp.pl,dordafura@gmail.com,admin@zagrodaalpakoterapii.com',
+                to: getAdminRecipients(),
                 subject: `[SYSTEM ALERT] ${subject}`,
                 html: html
             };
@@ -484,6 +651,10 @@ export class EmailService {
             return true;
         } catch (error) {
             console.error('Error sending admin alert email:', error);
+            void logToStef('critical', 'Failed sending admin system alert email', {
+                subject,
+                error: error instanceof Error ? error.message : String(error),
+            });
             return false;
         }
     }

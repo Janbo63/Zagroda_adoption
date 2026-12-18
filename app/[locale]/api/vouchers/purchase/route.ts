@@ -1,15 +1,18 @@
 import { NextResponse } from 'next/server';
 import Stripe from 'stripe';
 import { generateVoucherCode, calculateExpirationDate, VOUCHER_AMOUNTS } from '@/lib/voucher-utils';
+import { emailService } from '@/lib/email-service';
+import { logToStef } from '@/lib/stef-logger';
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
     apiVersion: '2026-01-28.clover' as any,
 });
 
 export async function POST(request: Request) {
+    let reqBody: any = {};
     try {
-        const body = await request.json();
-        const { amount, currency, buyerEmail, recipientEmail, recipientName, personalMessage, locale } = body;
+        reqBody = await request.json();
+        const { amount, currency, buyerEmail, recipientEmail, recipientName, personalMessage, locale } = reqBody;
 
         // Validate amount
         const validAmounts = VOUCHER_AMOUNTS[currency as 'EUR' | 'PLN'];
@@ -68,9 +71,51 @@ export async function POST(request: Request) {
             },
         });
 
+        try {
+            await emailService.sendPurchaseAttemptToAdmin({
+                flow: 'voucher',
+                stage: 'attempt_started',
+                amountDisplay: `${amount / 100} ${currency}`,
+                customerEmail: buyerEmail || recipientEmail || undefined,
+                reference: voucherCode,
+                summary: `Gift Voucher checkout started (${voucherCode})`,
+                details: {
+                    'Voucher Code': voucherCode,
+                    'Buyer Email': buyerEmail || 'not entered yet',
+                    'Recipient Name': recipientName || '—',
+                    'Recipient Email': recipientEmail || '—',
+                    Message: personalMessage || '—',
+                    Locale: locale || 'pl',
+                },
+                stripeId: session.id,
+            });
+        } catch (notifyErr) {
+            console.error('Voucher Attempt Alert Error:', notifyErr);
+            void logToStef('critical', 'Failed to send voucher attempt alert', {
+                voucherCode,
+                error: notifyErr instanceof Error ? notifyErr.message : String(notifyErr),
+            });
+        }
+
         return NextResponse.json({ url: session.url, voucherCode });
     } catch (err: any) {
         console.error('Voucher Purchase Error:', err);
+        void emailService.sendPurchaseAttemptToAdmin({
+            flow: 'voucher',
+            stage: 'attempt_error',
+            amountDisplay: reqBody?.amount ? `${Number(reqBody.amount) / 100} ${reqBody?.currency || ''}`.trim() : 'Unknown',
+            customerEmail: reqBody?.buyerEmail || reqBody?.recipientEmail || undefined,
+            summary: 'Gift Voucher checkout initialization failed',
+            details: {
+                'Buyer Email': reqBody?.buyerEmail,
+                'Recipient Email': reqBody?.recipientEmail,
+                Locale: reqBody?.locale || 'pl',
+            },
+            errorMessage: err?.message || String(err),
+        });
+        void logToStef('critical', 'Voucher checkout initialization failed', {
+            error: err?.message || String(err),
+        });
         return NextResponse.json({ error: err.message }, { status: 500 });
     }
 }

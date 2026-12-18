@@ -4,9 +4,10 @@ import { headers } from 'next/headers';
 import { zoho } from '@/lib/zoho';
 import { voucherGenerator } from '@/lib/voucher-generator';
 import { certificateGenerator } from '@/lib/certificate-generator';
-import { emailService } from '@/lib/email-service';
+import { emailService, getAdminRecipients } from '@/lib/email-service';
 import { createBeds25Booking } from '@/lib/beds25';
 import { convertToPLN, SUPPORTED_CURRENCIES, type Currency } from '@/lib/currency';
+import { logToStef } from '@/lib/stef-logger';
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
     apiVersion: '2026-01-28.clover' as any,
@@ -37,15 +38,16 @@ export async function POST(req: Request) {
 
             // ── Adoptions ────────────────────────────────────────────────────
             if (session.metadata?.alpaca) {
-                try {
-                    const customerEmail = session.customer_details?.email || '';
-                    const customerName = session.customer_details?.name || '';
-                    const nameParts = customerName.split(' ');
-                    const firstName = nameParts[0] || '';
-                    const lastName = nameParts.slice(1).join(' ') || '';
-                    const phone = session.customer_details?.phone || undefined;
+                const customerEmail = session.customer_details?.email || '';
+                const customerName = session.customer_details?.name || '';
+                const nameParts = customerName.split(' ');
+                const firstName = nameParts[0] || '';
+                const lastName = nameParts.slice(1).join(' ') || '';
+                const phone = session.customer_details?.phone || undefined;
+                const adoptionLocale: 'en' | 'pl' = session.metadata?.locale === 'pl' ? 'pl' : 'en';
 
-                    // Create or find the Contact in Zoho CRM
+                let zohoRecordId = '';
+                try {
                     const contactId = await zoho.createOrFindContact({
                         email: customerEmail || 'unknown@stripe.com',
                         firstName,
@@ -53,10 +55,8 @@ export async function POST(req: Request) {
                         phone,
                     });
 
-                    let zohoRecordId = '';
                     const adoption = await zoho.findAdoptionBySessionId(session.id);
                     if (adoption) {
-                        // Update existing Pending record with real customer details + link Contact
                         zohoRecordId = adoption.id;
                         await zoho.updateRecord('Adoptions', adoption.id, {
                             Status: 'Paid',
@@ -64,7 +64,6 @@ export async function POST(req: Request) {
                             ...(contactId ? { Client: contactId } : {}),
                         });
                     } else {
-                        // No pre-existing record — create fresh with full details
                         const createResult = await zoho.syncAdoption({
                             email: customerEmail || 'unknown@stripe.com',
                             alpaca: session.metadata.alpaca,
@@ -78,61 +77,90 @@ export async function POST(req: Request) {
                         });
                         zohoRecordId = createResult.data?.[0]?.details?.id;
                     }
+                } catch (zohoErr: any) {
+                    console.error('Zoho Adoption Update Error:', zohoErr);
+                    void logToStef('critical', 'Zoho Adoption sync failed in webhook', {
+                        sessionId: session.id,
+                        alpaca: session.metadata.alpaca,
+                        customerEmail,
+                        error: zohoErr?.message || String(zohoErr),
+                    });
+                }
 
-                    // Generate certificate, upload to Zoho, email to customer + admin
-                    const adoptionLocale: 'en' | 'pl' = session.metadata?.locale === 'pl' ? 'pl' : 'en';
-                    let certFilePath = '';
+                // Generate certificate (independent of Zoho success so customer + admin still get PDF)
+                let certFilePath = '';
+                try {
+                    const { filePath, publicUrl } = await certificateGenerator.generateCertificate({
+                        adoptionId: session.id.slice(-8),
+                        adopterName: customerName || 'Valued Adopter',
+                        alpacaName: session.metadata.alpaca,
+                        adoptionDate: new Date().toISOString().split('T')[0],
+                        tier: (session.metadata.tier?.toLowerCase() as any) || 'bronze',
+                        locale: adoptionLocale,
+                    });
+                    certFilePath = filePath;
                     if (zohoRecordId) {
                         try {
-                            const { filePath, publicUrl } = await certificateGenerator.generateCertificate({
-                                adoptionId: session.id.slice(-8),
-                                adopterName: customerName || 'Valued Adopter',
-                                alpacaName: session.metadata.alpaca,
-                                adoptionDate: new Date().toISOString().split('T')[0],
-                                tier: (session.metadata.tier?.toLowerCase() as any) || 'bronze',
-                                locale: adoptionLocale,
-                            });
-                            certFilePath = filePath;
                             const fs = await import('fs');
                             const pdfBuffer = fs.readFileSync(filePath);
                             await zoho.uploadCertificateAttachment(zohoRecordId, pdfBuffer, `Adoption_${session.metadata.alpaca}.pdf`);
                             await zoho.updateAdoptionCertificate(zohoRecordId, publicUrl, new Date().toISOString().split('T')[0]);
-                        } catch (certErr) {
-                            console.error('Certificate Automation Error:', certErr);
-                        }
-                    }
-
-                    // Email certificate to the customer
-                    if (customerEmail && certFilePath) {
-                        try {
-                            await emailService.sendCertificate({
-                                email: customerEmail,
-                                adopterName: customerName || 'Valued Adopter',
-                                alpacaName: session.metadata.alpaca,
-                                pdfPath: certFilePath,
-                                locale: adoptionLocale,
+                        } catch (uploadErr: any) {
+                            console.error('Zoho Certificate Upload Error:', uploadErr);
+                            void logToStef('error', 'Failed uploading adoption PDF to Zoho CRM', {
+                                sessionId: session.id,
+                                zohoRecordId,
+                                error: uploadErr?.message || String(uploadErr),
                             });
-                        } catch (emailErr) {
-                            console.error('Certificate Email Error:', emailErr);
                         }
                     }
+                } catch (certErr: any) {
+                    console.error('Certificate Automation Error:', certErr);
+                    void logToStef('critical', 'Adoption Certificate PDF generation failed in webhook', {
+                        sessionId: session.id,
+                        alpaca: session.metadata.alpaca,
+                        customerEmail,
+                        error: certErr?.message || String(certErr),
+                    });
+                }
 
-                    // Notify admin about the new adoption
+                // Email certificate to the customer
+                if (customerEmail && certFilePath) {
                     try {
-                        await emailService.sendAdoptionToAdmin({
-                            adminEmail: process.env.ADMIN_EMAIL || process.env.CONTACT_EMAIL || 'janskifura@gmail.com,fura.dorota@wp.pl,dordafura@gmail.com,admin@zagrodaalpakoterapii.com',
-                            adopterName: customerName || 'Unknown',
-                            adopterEmail: customerEmail || 'unknown@stripe.com',
+                        await emailService.sendCertificate({
+                            email: customerEmail,
+                            adopterName: customerName || 'Valued Adopter',
                             alpacaName: session.metadata.alpaca,
-                            tier: session.metadata.tier || 'bronze',
-                            amount: session.amount_total || 0,
-                            pdfPath: certFilePath || undefined,
+                            pdfPath: certFilePath,
+                            locale: adoptionLocale,
                         });
-                    } catch (adminEmailErr) {
-                        console.error('Admin Adoption Notification Error:', adminEmailErr);
+                    } catch (emailErr: any) {
+                        console.error('Certificate Email Error:', emailErr);
+                        void logToStef('critical', 'Failed emailing adoption certificate to customer', {
+                            sessionId: session.id,
+                            customerEmail,
+                            error: emailErr?.message || String(emailErr),
+                        });
                     }
-                } catch (zohoErr) {
-                    console.error('Zoho Adoption Update Error:', zohoErr);
+                }
+
+                // ALWAYS notify admin (jan@futuresolutionsjf.com & fura.dorota@wp.pl) even if Zoho/PDF failed
+                try {
+                    await emailService.sendAdoptionToAdmin({
+                        adminEmail: getAdminRecipients(),
+                        adopterName: customerName || 'Unknown',
+                        adopterEmail: customerEmail || 'unknown@stripe.com',
+                        alpacaName: session.metadata.alpaca,
+                        tier: session.metadata.tier || 'bronze',
+                        amount: session.amount_total || 0,
+                        pdfPath: certFilePath || undefined,
+                    });
+                } catch (adminEmailErr: any) {
+                    console.error('Admin Adoption Notification Error:', adminEmailErr);
+                    void logToStef('critical', 'Failed emailing adoption admin alert', {
+                        sessionId: session.id,
+                        error: adminEmailErr?.message || String(adminEmailErr),
+                    });
                 }
             }
 
@@ -142,6 +170,7 @@ export async function POST(req: Request) {
                 const recipientEmail = (session.metadata?.recipientEmail || '').trim();
                 const voucherLocale = session.metadata?.locale || 'pl';
                 const customerName = session.customer_details?.name || '';
+                const expiryDate = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
 
                 try {
                     const nameParts = customerName.split(' ');
@@ -154,15 +183,20 @@ export async function POST(req: Request) {
                         buyerFirstName: nameParts[0] || '',
                         buyerLastName: nameParts.slice(1).join(' ') || '',
                         recipientName: session.metadata.recipientName,
-                        expirationDate: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+                        expirationDate: expiryDate,
                         phone: session.customer_details?.phone || undefined,
                     });
-                } catch (zohoErr) {
+                } catch (zohoErr: any) {
                     console.error('Zoho Voucher Sync Error:', zohoErr);
+                    void logToStef('critical', 'Zoho Voucher sync failed in webhook', {
+                        sessionId: session.id,
+                        voucherCode: session.metadata.voucherCode,
+                        error: zohoErr?.message || String(zohoErr),
+                    });
                 }
 
+                let voucherPdfPath: string | undefined;
                 try {
-                    const expiryDate = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
                     const { filePath } = await voucherGenerator.generateVoucher({
                         code: session.metadata.voucherCode,
                         amount: session.amount_total || 0,
@@ -172,35 +206,52 @@ export async function POST(req: Request) {
                         personalMessage: session.metadata.personalMessage,
                         expiryDate,
                     });
+                    voucherPdfPath = filePath;
+                } catch (pdfErr: any) {
+                    console.error('Voucher PDF Generation Error:', pdfErr);
+                    void logToStef('critical', 'Voucher PDF generation failed in webhook', {
+                        sessionId: session.id,
+                        voucherCode: session.metadata.voucherCode,
+                        error: pdfErr?.message || String(pdfErr),
+                    });
+                }
 
-                    let customerEmailSent = false;
-                    const targetEmail = recipientEmail || buyerEmail;
-                    const ccEmail = recipientEmail && buyerEmail && recipientEmail.toLowerCase() !== buyerEmail.toLowerCase()
-                        ? buyerEmail
-                        : undefined;
+                let customerEmailSent = false;
+                const targetEmail = recipientEmail || buyerEmail;
+                const ccEmail = recipientEmail && buyerEmail && recipientEmail.toLowerCase() !== buyerEmail.toLowerCase()
+                    ? buyerEmail
+                    : undefined;
 
-                    if (targetEmail) {
-                        try {
-                            customerEmailSent = await emailService.sendVoucherToCustomer({
-                                toEmail: targetEmail,
-                                ccEmail,
-                                voucherCode: session.metadata.voucherCode,
-                                amount: session.amount_total || 0,
-                                currency: (session.currency?.toUpperCase() || 'PLN') as 'EUR' | 'PLN',
-                                buyerName: customerName || 'Zagroda Guest',
-                                recipientName: session.metadata.recipientName || undefined,
-                                personalMessage: session.metadata.personalMessage || undefined,
-                                expiryDate,
-                                pdfPath: filePath,
-                                locale: voucherLocale,
-                            });
-                        } catch (custErr) {
-                            console.error('Customer Voucher Email Error:', custErr);
-                        }
+                if (targetEmail && voucherPdfPath) {
+                    try {
+                        customerEmailSent = await emailService.sendVoucherToCustomer({
+                            toEmail: targetEmail,
+                            ccEmail,
+                            voucherCode: session.metadata.voucherCode,
+                            amount: session.amount_total || 0,
+                            currency: (session.currency?.toUpperCase() || 'PLN') as 'EUR' | 'PLN',
+                            buyerName: customerName || 'Zagroda Guest',
+                            recipientName: session.metadata.recipientName || undefined,
+                            personalMessage: session.metadata.personalMessage || undefined,
+                            expiryDate,
+                            pdfPath: voucherPdfPath,
+                            locale: voucherLocale,
+                        });
+                    } catch (custErr: any) {
+                        console.error('Customer Voucher Email Error:', custErr);
+                        void logToStef('critical', 'Failed emailing voucher to customer', {
+                            sessionId: session.id,
+                            voucherCode: session.metadata.voucherCode,
+                            targetEmail,
+                            error: custErr?.message || String(custErr),
+                        });
                     }
+                }
 
+                // ALWAYS notify admin even if PDF generation or customer email failed
+                try {
                     await emailService.sendVoucherToAdmin({
-                        adminEmail: process.env.ADMIN_EMAIL || process.env.CONTACT_EMAIL || 'janskifura@gmail.com,fura.dorota@wp.pl,dordafura@gmail.com,admin@zagrodaalpakoterapii.com',
+                        adminEmail: getAdminRecipients(),
                         voucherCode: session.metadata.voucherCode,
                         amount: session.amount_total || 0,
                         currency: session.currency?.toUpperCase() || 'PLN',
@@ -208,10 +259,15 @@ export async function POST(req: Request) {
                         buyerEmail: buyerEmail || 'pending@stripe.com',
                         recipientEmail: recipientEmail || undefined,
                         customerEmailSent,
-                        pdfPath: filePath,
+                        pdfPath: voucherPdfPath,
                     });
-                } catch (genError) {
-                    console.error('Voucher Generation/Email Warning:', genError);
+                } catch (adminErr: any) {
+                    console.error('Voucher Admin Email Error:', adminErr);
+                    void logToStef('critical', 'Failed emailing voucher admin alert', {
+                        sessionId: session.id,
+                        voucherCode: session.metadata.voucherCode,
+                        error: adminErr?.message || String(adminErr),
+                    });
                 }
             }
             break;
@@ -326,6 +382,10 @@ export async function POST(req: Request) {
             } catch (zohoErr: any) {
                 console.error('[Booking] CRITICAL: Zoho creation failed:', zohoErr);
                 errors.push(`Zoho Error: ${zohoErr?.message || zohoErr}`);
+                void logToStef('critical', 'Zoho booking creation failed in webhook', {
+                    bookingRef,
+                    error: zohoErr?.message || String(zohoErr),
+                });
             }
 
             // 3. Create booking in Beds25 (in PLN) → blocks calendar immediately
@@ -357,6 +417,10 @@ export async function POST(req: Request) {
             } catch (beds25Err: any) {
                 console.error('[Booking] CRITICAL: Beds25 creation failed:', beds25Err);
                 errors.push(`Beds25 Error: ${beds25Err?.message || beds25Err}`);
+                void logToStef('critical', 'Beds25/IzeraStay booking creation failed in webhook', {
+                    bookingRef,
+                    error: beds25Err?.message || String(beds25Err),
+                });
             }
 
             // 4. Always send Admin & Guest confirmation emails
@@ -401,6 +465,72 @@ export async function POST(req: Request) {
                     `Meta Snapshot:\n${JSON.stringify(meta, null, 2)}`
                 );
             }
+            break;
+        }
+
+        case 'payment_intent.payment_failed': {
+            const intent = event.data.object as Stripe.PaymentIntent;
+            const meta = intent.metadata || {};
+            const flow: 'booking' | 'voucher' | 'adoption' = meta.type === 'booking_deposit'
+                ? 'booking'
+                : meta.voucherCode
+                    ? 'voucher'
+                    : 'adoption';
+            const amountDisplay = `${((intent.amount || 0) / 100).toFixed(2)} ${(intent.currency || 'pln').toUpperCase()}`;
+            const customerEmail = meta.guestEmail || meta.buyerEmail || intent.receipt_email || undefined;
+            const errMsg = intent.last_payment_error?.message || 'Card / payment method failed';
+
+            await emailService.sendPurchaseAttemptToAdmin({
+                flow,
+                stage: 'payment_failed',
+                amountDisplay,
+                customerName: meta.guestName || undefined,
+                customerEmail,
+                customerPhone: meta.guestPhone || undefined,
+                reference: meta.bookingRef || meta.voucherCode || intent.id,
+                summary: `Payment failed (${meta.roomName || meta.alpaca || meta.voucherCode || intent.description || 'Stripe checkout'})`,
+                details: {
+                    Room: meta.roomName,
+                    Dates: meta.checkIn && meta.checkOut ? `${meta.checkIn} -> ${meta.checkOut}` : undefined,
+                    Alpaca: meta.alpaca,
+                    Tier: meta.tier,
+                    'Voucher Code': meta.voucherCode,
+                },
+                errorMessage: errMsg,
+                stripeId: intent.id,
+            });
+            void logToStef('warn', `Stripe payment_intent.payment_failed (${flow})`, {
+                intentId: intent.id,
+                reference: meta.bookingRef || meta.voucherCode,
+                customerEmail,
+                error: errMsg,
+            });
+            break;
+        }
+
+        case 'checkout.session.expired': {
+            const session = event.data.object as Stripe.Checkout.Session;
+            const meta = session.metadata || {};
+            const flow: 'voucher' | 'adoption' = meta.voucherCode ? 'voucher' : 'adoption';
+            const amountDisplay = `${((session.amount_total || 0) / 100).toFixed(2)} ${(session.currency || 'pln').toUpperCase()}`;
+            const customerEmail = session.customer_details?.email || meta.buyerEmail || meta.recipientEmail || undefined;
+
+            await emailService.sendPurchaseAttemptToAdmin({
+                flow,
+                stage: 'checkout_expired',
+                amountDisplay,
+                customerName: session.customer_details?.name || undefined,
+                customerEmail,
+                reference: meta.voucherCode || session.id,
+                summary: `Checkout session expired unpaid (${meta.alpaca ? `${meta.alpaca} ${meta.tier || ''}` : meta.voucherCode || 'Checkout'})`,
+                details: {
+                    Alpaca: meta.alpaca,
+                    Tier: meta.tier,
+                    'Voucher Code': meta.voucherCode,
+                    Locale: meta.locale,
+                },
+                stripeId: session.id,
+            });
             break;
         }
     }

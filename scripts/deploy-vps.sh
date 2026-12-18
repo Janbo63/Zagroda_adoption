@@ -76,6 +76,45 @@ for url in "/" "/en/stay" "/nl/welkom" "/en/discover" "/en/activities" "/sitemap
   fi
 done
 
+# ── 4b. IN-CONTAINER RUNTIME CANARY (EVO-006: ENV + SMTP + WRITABLE PDF) ──
+echo "--- 🛡️ Running EVO-006 In-Container Runtime Canary ---"
+if ! docker exec zagroda_adoption-web-1 node -e '
+const fs = require("fs");
+const path = require("path");
+const nodemailer = require("nodemailer");
+
+async function main() {
+  const admin = String(process.env.ADMIN_EMAIL || "").toLowerCase();
+  if (!admin.includes("jan@futuresolutionsjf.com") || !admin.includes("fura.dorota@wp.pl")) {
+    throw new Error("ADMIN_EMAIL missing mandatory recipient (jan@futuresolutionsjf.com / fura.dorota@wp.pl)");
+  }
+  if (admin.includes("info@zagrodaalpakoterapii.com")) {
+    throw new Error("ADMIN_EMAIL still contains dead info@zagrodaalpakoterapii.com");
+  }
+  for (const k of ["STRIPE_WEBHOOK_SECRET", "SMTP_HOST", "SMTP_USER", "SMTP_PASS"]) {
+    if (!process.env[k]) throw new Error("Missing container env: " + k);
+  }
+  for (const dir of ["/app/public/certificates", "/app/public/vouchers"]) {
+    const probe = path.join(dir, ".canary-write-check");
+    fs.writeFileSync(probe, "ok");
+    fs.unlinkSync(probe);
+  }
+  const transporter = nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port: parseInt(process.env.SMTP_PORT || "465", 10),
+    secure: parseInt(process.env.SMTP_PORT || "465", 10) === 465,
+    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+  });
+  await transporter.verify();
+  console.log("CANARY_OK: ADMIN_EMAIL + SMTP + WRITABLE_PDF_DIRS verified");
+}
+main().catch((err) => { console.error("CANARY_FAIL:", err); process.exit(1); });
+'; then
+  echo "  ❌ EVO-006 In-Container Runtime Canary FAILED!"
+  stef_log "critical" "❌ EVO-006 Runtime Canary FAILED after deploy (commit: $DEPLOYED_COMMIT) — SMTP/ADMIN_EMAIL/PDF check broken."
+  exit 1
+fi
+
 # ── 5. GA4 & DOM INTEGRITY VERIFICATION ─────────────────────────────────
 echo "--- 🔍 Verifying GA4 analytics & DOM integrity ---"
 HTML_OUTPUT=$(curl -s "${SITE_URL}/pl")
